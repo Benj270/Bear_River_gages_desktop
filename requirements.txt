@@ -1,0 +1,7 @@
+requests
+pandas
+openpyxl
+matplotlib
+tkintermapview
+pytest
+
