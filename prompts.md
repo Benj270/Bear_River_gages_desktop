@@ -2,6 +2,12 @@
 
 ## 2026-11-29
 
+- **Asked:** Add feature 2 from `spec.md`.
+- **Changed:** Added `File > Export results…` for CSV and Excel output. CSV exports contain daily flows followed by a summary section; Excel exports contain `Daily flows` and `Summary` sheets with units in headers. Export includes gage metadata, range mean/count, date range, extrema, and replay results.
+- **Worked:** Yes. Both output formats are covered by tests; all 8 validation tests pass and Python modules compile.
+
+## 2026-11-29
+
 - **Asked:** Add feature 1 from `spec.md`.
 - **Changed:** Added `File > Open USGS CSV…`, automatic timestamp/discharge/status-column detection, optional end cutoff, provisional/estimated counts, date range, range mean, site detection, and API mean/difference display when the selected site matches. Feature 2 export remains excluded.
 - **Worked:** Yes. The supplied 10125900 file validates as 34,792 valid readings, mean 30.4319691308 cfs, 34,792 provisional, and 22 estimated. All 6 validation tests pass and Python modules compile.

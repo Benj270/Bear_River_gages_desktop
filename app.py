@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from bear_river.calcs import classify_flow, extrema, is_recent, median_for_date, range_mean, recency_age_days
 from bear_river.csv_import import CsvImportError, CsvSummary, summarize_usgs_csv
+from bear_river.result_export import ExportError, export_results
 from bear_river.usgs import UsgsClient, parse_time
 
 
@@ -24,6 +25,8 @@ class BearRiverApp(tk.Tk):
         self.selected: dict | None = None
         self.daily_rows: list[dict] = []
         self.api_mean_flow: float | None = None
+        self.api_valid_count = 0
+        self.replay_result: dict[str, object] = {}
         self.replay_date = date.today()
         self._build_ui()
         self._load_gages()
@@ -37,7 +40,9 @@ class BearRiverApp(tk.Tk):
 
         menu = tk.Menu(self)
         file_menu = tk.Menu(menu, tearoff=False)
+        self.file_menu = file_menu
         file_menu.add_command(label="Open USGS CSV…", command=self._open_csv)
+        file_menu.add_command(label="Export results…", command=self._export_results, state="disabled")
         file_menu.add_separator()
         file_menu.add_command(label="Exit", command=self.destroy)
         menu.add_cascade(label="File", menu=file_menu)
@@ -131,13 +136,14 @@ class BearRiverApp(tk.Tk):
             return
         try:
             continuous = self.client.continuous(site_no, start, end)
-            self.api_mean_flow, _ = range_mean(row.get("flow") for row in continuous)
+            self.api_mean_flow, self.api_valid_count = range_mean(row.get("flow") for row in continuous)
         except Exception:
             self.api_mean_flow = None
         self.after(0, lambda: self._set_site_data(rows))
 
     def _set_site_data(self, rows: list[dict]) -> None:
         self.daily_rows = rows
+        self.file_menu.entryconfigure("Export results…", state="normal")
         mean, count = range_mean(row.get("flow") for row in rows)
         high, high_date = extrema(rows, True)
         low, low_date = extrema(rows, False)
@@ -154,7 +160,9 @@ class BearRiverApp(tk.Tk):
             return
         flow = next((float(row["flow"]) for row in self.daily_rows if str(row.get("date"))[:10] == target.isoformat()), None)
         median_flow = median_for_date(self.daily_rows, target)
-        self.status.set(f"Replay {target}: {flow if flow is not None else 'no data'} cfs; median {median_flow if median_flow is not None else 'no data'}; {classify_flow(flow, median_flow)}")
+        category = classify_flow(flow, median_flow)
+        self.replay_result = {"date": target, "flow": flow, "median": median_flow, "category": category}
+        self.status.set(f"Replay {target}: {flow if flow is not None else 'no data'} cfs; median {median_flow if median_flow is not None else 'no data'}; {category}")
 
     def _open_usgs(self) -> None:
         if self.selected:
@@ -180,6 +188,19 @@ class BearRiverApp(tk.Tk):
         if self.selected and summary.site_no == self.selected.get("site_no") and self.api_mean_flow is not None and summary.mean_flow is not None:
             comparison = f"\nAPI mean: {self.api_mean_flow:.4f} cfs\nDifference: {summary.mean_flow - self.api_mean_flow:+.4f} cfs"
         messagebox.showinfo("USGS CSV summary", f"File: {path}\nSite: {summary.site_no or 'Unavailable'}\nReadings: {summary.reading_count}\nValid readings: {summary.valid_sample_count}\nProvisional: {summary.provisional_count}\nEstimated: {summary.estimated_count}\nDate range: {range_text}\nRange mean: {mean_text}{comparison}")
+
+    def _export_results(self) -> None:
+        if not self.selected or not self.daily_rows:
+            return
+        path = filedialog.asksaveasfilename(title="Export gage results", defaultextension=".xlsx", filetypes=[("Excel workbook", "*.xlsx"), ("CSV file", "*.csv")])
+        if not path:
+            return
+        try:
+            export_results(path, site=self.selected, daily_rows=self.daily_rows, continuous_mean=self.api_mean_flow, continuous_count=self.api_valid_count, replay_date=self.replay_result.get("date"), replay_flow=self.replay_result.get("flow"), replay_median=self.replay_result.get("median"), replay_category=self.replay_result.get("category"))
+        except (ExportError, OSError, ValueError) as exc:
+            messagebox.showerror("Export results", str(exc))
+            return
+        self.status.set(f"Exported results to {path}")
 
 
 if __name__ == "__main__":
