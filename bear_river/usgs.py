@@ -11,6 +11,7 @@ import requests
 
 OGC_ROOT = "https://api.waterdata.usgs.gov/ogcapi/v1"
 NLDI_ROOT = "https://api.water.usgs.gov/nldi"
+WBD_HUC4_QUERY = "https://hydro.nationalmap.gov/arcgis/rest/services/wbd/MapServer/2/query"
 
 
 class UsgsClient:
@@ -36,6 +37,14 @@ class UsgsClient:
     def gages(self) -> list[dict[str, Any]]:
         params = {"hydrologic_unit_code": "1601", "site_type_code": "ST", "agency_code": "USGS", "limit": 1000}
         return [self._normalize_gage(item) for item in self._items("monitoring-locations", params)]
+
+    def huc_boundary(self) -> list[list[tuple[float, float]]]:
+        payload = self._get_json(WBD_HUC4_QUERY, {"where": "huc4='1601'", "outFields": "huc4", "returnGeometry": "true", "outSR": "4326", "f": "json"})
+        rings: list[list[tuple[float, float]]] = []
+        for feature in payload.get("features", []):
+            for ring in feature.get("geometry", {}).get("rings", []):
+                rings.append([(float(point[1]), float(point[0])) for point in ring])
+        return rings
 
     def latest_flows(self) -> dict[str, dict[str, Any]]:
         params = {"parameter_code": "00060", "statistic_id": "00011", "limit": 1000}

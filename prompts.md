@@ -2,6 +2,12 @@
 
 ## 2026-11-29
 
+- **Asked:** Fix hydrograph axes, marker shapes/colors, HUC fitting/boundary, local timestamps, flow rounding, duplicate controls, and unavailable drainage-area display; rerun validation.
+- **Changed:** Coerced hydrograph dates/flows with pandas and formatted dates, added unlabeled category-colored circle/diamond icons, fetched and fit the HUC 1601 WBD boundary, displayed Mountain local time with its abbreviation, rounded latest flow, removed duplicate controls, and omitted the drainage-area unit when unavailable.
+- **Worked:** Yes. `python -m pytest 02_validation` passes all 8 tests and all Python files compile.
+
+## 2026-11-29
+
 - **Asked:** Document that the project is inside a second folder and explain how to run it from that folder.
 - **Changed:** Added the nested-folder layout, inner project-root instructions, Windows install/run commands, and validation command to `README.md`.
 - **Worked:** Yes. Documentation was updated; no application code changed.

@@ -5,11 +5,14 @@ from __future__ import annotations
 import threading
 import webbrowser
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from matplotlib.dates import DateFormatter
 from matplotlib.figure import Figure
+import pandas as pd
 try:
     from tkintermapview import TkinterMapView
 except ImportError:
@@ -41,6 +44,8 @@ class BearRiverApp(tk.Tk):
         self.replay_date = date.today()
         self.playing = False
         self.map_markers: list[object] = []
+        self.map_boundary: list[list[tuple[float, float]]] = []
+        self.marker_icons: dict[tuple[str, str], tk.PhotoImage] = {}
         self._build_ui()
         self._load_gages()
 
@@ -85,8 +90,6 @@ class BearRiverApp(tk.Tk):
         ttk.Checkbutton(controls, text="Include historical gages", variable=self.historical, command=self._render_gages).pack(side="left")
         ttk.Button(controls, text="-", width=3, command=lambda: self.map_area.set_zoom(max(0, self.map_area.zoom - 1)) if TkinterMapView is not None else None).pack(side="right")
         ttk.Button(controls, text="+", width=3, command=lambda: self.map_area.set_zoom(min(18, self.map_area.zoom + 1)) if TkinterMapView is not None else None).pack(side="right", padx=(0, 4))
-        ttk.Button(controls, text="−", width=3, command=lambda: None).pack(side="right")
-        ttk.Button(controls, text="+", width=3, command=lambda: None).pack(side="right", padx=(0, 4))
         chart_frame = ttk.Frame(left)
         chart_frame.pack(fill="both", expand=True, pady=(8, 0))
         self.figure = Figure(figsize=(6, 3), dpi=100)
@@ -104,7 +107,6 @@ class BearRiverApp(tk.Tk):
         self.gage_list = tk.Listbox(right, height=12, exportselection=False)
         self.gage_list.pack(fill="x", pady=4)
         self.gage_list.bind("<<ListboxSelect>>", self._select_gage)
-        ttk.Checkbutton(right, text="Include gages without recent data", variable=self.historical, command=self._render_gages).pack(anchor="w")
         ttk.Label(right, textvariable=self.details, justify="left", wraplength=360).pack(anchor="w", pady=10)
         ttk.Button(right, text="Open USGS page", command=self._open_usgs).pack(anchor="w")
         compare_controls = ttk.Frame(right)
@@ -148,10 +150,15 @@ class BearRiverApp(tk.Tk):
             reading = latest.get(gage["site_no"], {})
             gage.update(reading)
             gage["age_days"] = recency_age_days(now, parse_time(reading.get("time")))
-        self.after(0, lambda: self._set_gages(gages))
+        try:
+            boundary = self.client.huc_boundary()
+        except Exception:
+            boundary = []
+        self.after(0, lambda: self._set_gages(gages, boundary))
 
-    def _set_gages(self, gages: list[dict]) -> None:
+    def _set_gages(self, gages: list[dict], boundary: list[list[tuple[float, float]]]) -> None:
         self.gages = gages
+        self.map_boundary = boundary
         self._render_gages()
         self._render_map()
         self.status.set(f"{sum(is_recent(g.get('age_days')) for g in gages)} recent gages found")
@@ -169,17 +176,30 @@ class BearRiverApp(tk.Tk):
         if TkinterMapView is None:
             return
         self.map_area.delete_all_marker()
+        self.map_area.delete_all_polygon()
         self.map_markers = []
+        for ring in self.map_boundary:
+            self.map_area.set_polygon(ring, outline_color="#1F4E79", fill_color=None, border_width=2)
+        if self.map_boundary:
+            positions = [point for ring in self.map_boundary for point in ring]
+            north = max(point[0] for point in positions)
+            south = min(point[0] for point in positions)
+            west = min(point[1] for point in positions)
+            east = max(point[1] for point in positions)
+            self.map_area.fit_bounding_box((north, west), (south, east))
         for gage in self.gages:
             if not self.historical.get() and not is_recent(gage.get("age_days")):
                 continue
             if gage.get("latitude") is None or gage.get("longitude") is None:
                 continue
-            marker = self.map_area.set_marker(gage["latitude"], gage["longitude"], text=gage["site_no"], command=self._map_marker_selected)
+            color = self._flow_category_color(gage)
+            shape = "circle" if is_recent(gage.get("age_days")) else "diamond"
+            marker = self.map_area.set_marker(gage["latitude"], gage["longitude"], text=None, icon=self._marker_icon(shape, color), command=self._map_marker_selected, data=gage)
             self.map_markers.append(marker)
 
     def _map_marker_selected(self, marker: object) -> None:
-        site_no = str(getattr(marker, "text", ""))
+        gage_data = getattr(marker, "data", None)
+        site_no = str(gage_data.get("site_no", "")) if isinstance(gage_data, dict) else ""
         visible = [g for g in self.gages if self.historical.get() or is_recent(g.get("age_days"))]
         for gage in visible:
             if gage.get("site_no") == site_no:
@@ -200,6 +220,12 @@ class BearRiverApp(tk.Tk):
         self.relationship_label.configure(text="Comparison: off")
         reading_time = parse_time(gage.get("time"))
         self.details.set(f"{gage['name']}\nUSGS {gage['site_no']}\nDrainage area: {gage.get('drainage_area') or 'Unavailable'} mi²\nLatest flow: {gage.get('flow') or 'Unavailable'} cfs\nReading: {reading_time or 'Unavailable'}\nApproval: {gage.get('approval') or 'Unavailable'}")
+        area = gage.get("drainage_area")
+        area_text = f"{float(area):.1f} mi²" if area is not None else "unavailable"
+        flow = gage.get("flow")
+        flow_text = f"{float(flow):.1f} cfs" if flow is not None else "Unavailable"
+        reading_text = format_local_time(reading_time) if reading_time else "Unavailable"
+        self.details.set(f"{gage['name']}\nUSGS {gage['site_no']}\nDrainage area: {area_text}\nLatest flow: {flow_text}\nReading: {reading_text}\nApproval: {gage.get('approval') or 'Unavailable'}")
         threading.Thread(target=self._fetch_site_data, args=(gage["site_no"],), daemon=True).start()
         threading.Thread(target=self._fetch_relations, args=(gage["site_no"],), daemon=True).start()
 
@@ -300,16 +326,41 @@ class BearRiverApp(tk.Tk):
 
     def _plot_hydrograph(self) -> None:
         self.chart_axes.clear()
-        self.chart_axes.plot([row.get("date") for row in self.daily_rows], [row.get("flow") for row in self.daily_rows], color="#2F80ED", linewidth=1.2, label=self.selected.get("site_no", "Selected") if self.selected else "Selected")
+        self._plot_rows(self.daily_rows, color="#2F80ED", label=self.selected.get("site_no", "Selected") if self.selected else "Selected")
         if self.comparison_rows and self.comparison_site:
-            self.chart_axes.plot([row.get("date") for row in self.comparison_rows], [row.get("flow") for row in self.comparison_rows], color="#8B5A2B", linewidth=1.2, label=self.comparison_site.get("site_no", "Comparison"))
+            self._plot_rows(self.comparison_rows, color="#8B5A2B", label=self.comparison_site.get("site_no", "Comparison"))
         self.chart_axes.set_title("Daily discharge hydrograph")
         self.chart_axes.set_xlabel("Date")
         self.chart_axes.set_ylabel("Flow (cfs)")
+        self.chart_axes.xaxis.set_major_formatter(DateFormatter("%Y-%m-%d"))
         self.chart_axes.grid(True, alpha=0.25)
         self.chart_axes.legend(loc="best")
         self.figure.autofmt_xdate()
         self.chart_canvas.draw_idle()
+
+    def _plot_rows(self, rows: list[dict], *, color: str, label: str) -> None:
+        dates = pd.to_datetime([row.get("date") for row in rows], errors="coerce")
+        flows = pd.to_numeric([row.get("flow") for row in rows], errors="coerce")
+        valid = ~(dates.isna() | flows.isna())
+        self.chart_axes.plot(dates[valid], flows[valid], color=color, linewidth=1.2, label=label)
+
+    def _marker_icon(self, shape: str, color: str) -> tk.PhotoImage:
+        key = (shape, color)
+        if key in self.marker_icons:
+            return self.marker_icons[key]
+        icon = tk.PhotoImage(width=15, height=15)
+        for y in range(15):
+            for x in range(15):
+                distance = abs(x - 7) + abs(y - 7) if shape == "diamond" else ((x - 7) ** 2 + (y - 7) ** 2) ** 0.5
+                if distance <= (7 if shape == "diamond" else 6):
+                    icon.put(color, (x, y))
+        self.marker_icons[key] = icon
+        return icon
+
+    @staticmethod
+    def _flow_category_color(gage: dict) -> str:
+        category = gage.get("category", gage.get("flow_category", "no data"))
+        return {"well below normal": "#2F80ED", "normal": "#2E7D32", "well above normal": "#D97706", "no data": "#8A8A8A"}.get(category, "#8A8A8A")
 
     def _update_replay(self) -> None:
         try:
@@ -395,6 +446,11 @@ class BearRiverApp(tk.Tk):
             messagebox.showerror("Export results", str(exc))
             return
         self.status.set(f"Exported results to {path}")
+
+
+def format_local_time(value: datetime) -> str:
+    aware = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    return aware.astimezone(ZoneInfo("America/Denver")).strftime("%Y-%m-%d %H:%M %Z")
 
 
 if __name__ == "__main__":
