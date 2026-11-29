@@ -2,6 +2,12 @@
 
 ## 2026-11-29
 
+- **Asked:** Build the first working version from `spec.md` without the two added CSV/Excel features.
+- **Changed:** Added the first Tkinter app, pure calculations, USGS OGC API/NLDI client, offline validation tests, requirements, README, and replay/site-detail workflow. Corrected extrema tie handling after validation exposed the low-flow selection bug. The CSV open/export features remain excluded.
+- **Worked:** Yes. `python -m pytest 02_validation` passes all 5 tests, and all Python files compile successfully.
+
+## 2026-11-29
+
 - **Asked:** Commit the changes after each change we make.
 - **Changed:** Added the commit-after-each-change rule to `AGENTS.md`; committed this rule together with the previously saved 10125900 CSV and its prompt-log entry.
 - **Worked:** Yes. Future changes will be committed separately before the next change begins.
