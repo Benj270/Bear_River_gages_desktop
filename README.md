@@ -10,7 +10,7 @@ Install Python 3.11 or newer and the packages in `requirements.txt`, then run:
 python app.py
 ```
 
-The first version includes the core calculations, USGS OGC API loading, recent/historical gage filtering, site details, replay classification, annual extrema, and an official USGS page link. The two added CSV/Excel features from section 8 are intentionally not included in this version.
+The first version includes the core calculations, USGS OGC API loading, recent/historical gage filtering, site details, replay classification, annual extrema, an official USGS page link, and feature 1: opening and summarizing a USGS continuous-discharge CSV. Feature 2, exporting results to CSV or Excel, is not included.
 
 ## Validate
 

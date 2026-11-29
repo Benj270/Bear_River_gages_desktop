@@ -6,9 +6,10 @@ import threading
 import webbrowser
 from datetime import date, datetime, timedelta, timezone
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from bear_river.calcs import classify_flow, extrema, is_recent, median_for_date, range_mean, recency_age_days
+from bear_river.csv_import import CsvImportError, CsvSummary, summarize_usgs_csv
 from bear_river.usgs import UsgsClient, parse_time
 
 
@@ -22,6 +23,7 @@ class BearRiverApp(tk.Tk):
         self.latest: dict = {}
         self.selected: dict | None = None
         self.daily_rows: list[dict] = []
+        self.api_mean_flow: float | None = None
         self.replay_date = date.today()
         self._build_ui()
         self._load_gages()
@@ -35,6 +37,8 @@ class BearRiverApp(tk.Tk):
 
         menu = tk.Menu(self)
         file_menu = tk.Menu(menu, tearoff=False)
+        file_menu.add_command(label="Open USGS CSV…", command=self._open_csv)
+        file_menu.add_separator()
         file_menu.add_command(label="Exit", command=self.destroy)
         menu.add_cascade(label="File", menu=file_menu)
         self.config(menu=menu)
@@ -125,6 +129,11 @@ class BearRiverApp(tk.Tk):
         except Exception as exc:
             self.after(0, lambda error=exc: self.status.set(f"No daily flow data available: {error}"))
             return
+        try:
+            continuous = self.client.continuous(site_no, start, end)
+            self.api_mean_flow, _ = range_mean(row.get("flow") for row in continuous)
+        except Exception:
+            self.api_mean_flow = None
         self.after(0, lambda: self._set_site_data(rows))
 
     def _set_site_data(self, rows: list[dict]) -> None:
@@ -150,6 +159,27 @@ class BearRiverApp(tk.Tk):
     def _open_usgs(self) -> None:
         if self.selected:
             webbrowser.open(f"https://waterdata.usgs.gov/nwis/inventory/?site_no={self.selected['site_no']}")
+
+    def _open_csv(self) -> None:
+        path = filedialog.askopenfilename(title="Open USGS continuous-discharge CSV", filetypes=[("CSV files", "*.csv"), ("All files", "*.*")])
+        if not path:
+            return
+        cutoff_text = simpledialog.askstring("Optional cutoff", "End cutoff (YYYY-MM-DD or ISO timestamp), or leave blank:")
+        try:
+            cutoff = parse_time(cutoff_text) if cutoff_text else None
+            summary = summarize_usgs_csv(path, cutoff)
+        except (CsvImportError, OSError, ValueError) as exc:
+            messagebox.showerror("USGS CSV", str(exc))
+            return
+        self._show_csv_summary(path, summary)
+
+    def _show_csv_summary(self, path: str, summary: CsvSummary) -> None:
+        mean_text = f"{summary.mean_flow:.4f} cfs" if summary.mean_flow is not None else "No data available"
+        range_text = f"{summary.start_time} through {summary.end_time}" if summary.start_time else "No valid date range"
+        comparison = ""
+        if self.selected and summary.site_no == self.selected.get("site_no") and self.api_mean_flow is not None and summary.mean_flow is not None:
+            comparison = f"\nAPI mean: {self.api_mean_flow:.4f} cfs\nDifference: {summary.mean_flow - self.api_mean_flow:+.4f} cfs"
+        messagebox.showinfo("USGS CSV summary", f"File: {path}\nSite: {summary.site_no or 'Unavailable'}\nReadings: {summary.reading_count}\nValid readings: {summary.valid_sample_count}\nProvisional: {summary.provisional_count}\nEstimated: {summary.estimated_count}\nDate range: {range_text}\nRange mean: {mean_text}{comparison}")
 
 
 if __name__ == "__main__":

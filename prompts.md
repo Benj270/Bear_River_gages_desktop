@@ -2,6 +2,12 @@
 
 ## 2026-11-29
 
+- **Asked:** Add feature 1 from `spec.md`.
+- **Changed:** Added `File > Open USGS CSV…`, automatic timestamp/discharge/status-column detection, optional end cutoff, provisional/estimated counts, date range, range mean, site detection, and API mean/difference display when the selected site matches. Feature 2 export remains excluded.
+- **Worked:** Yes. The supplied 10125900 file validates as 34,792 valid readings, mean 30.4319691308 cfs, 34,792 provisional, and 22 estimated. All 6 validation tests pass and Python modules compile.
+
+## 2026-11-29
+
 - **Asked:** Continue the first working version without the new CSV/Excel features.
 - **Changed:** Completed the interrupted UI reliability fix so background-thread USGS errors are safely captured and displayed.
 - **Worked:** Yes. `python -m pytest 02_validation` passes all 5 tests, and the application modules compile successfully. The added CSV/Excel features remain excluded.
