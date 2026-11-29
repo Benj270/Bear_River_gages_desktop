@@ -148,7 +148,7 @@ Run all cases with `python -m pytest 02_validation` after every change. Record r
 |---|---|---|---|---|
 | 1 | Recency and rounding (hand calc) | Load time 2026-01-15 12:00 UTC; latest reading 2026-01-10 12:00 UTC; area 1,234.56 mi²; flow 345.678 cfs | `age_days = 5`, recent (circle); shows `1234.6 mi²` and `345.7 cfs` | Hand calculation (web app spec section 6) |
 | 2 | Range mean, missing value (hand calc) | Continuous readings 100, 125, 150 cfs and one missing | Mean `125.0000 cfs` from `3` valid readings | Hand calculation |
-| 3 | USGS CSV annual mean, site 10125900 (feature 1) | User's USGS CSV export, Nov. 23, 2025 1:45 PM MST through Nov. 23, 2026 12:30 PM MST | `34,784` readings; mean `29.7189 cfs` | User's hand-checked CSV mean (web app spec section 6) |
+| 3 | USGS CSV annual mean, site 10125900 (feature 1) | Supplied `01_data/USGS-10125900-primary-time-series.csv`, Nov. 29, 2025 12:00 UTC through Nov. 29, 2026 18:30 UTC | `34,792` valid readings; mean `30.4320 cfs`; `34,792` provisional; `22` estimated | Recomputed from the supplied CSV with pandas; invalid numeric readings excluded |
 | 4 | Live drainage areas | Select 10109000, 10011500, 10125900 | `214.0`, `172.0`, `709.0 mi²` | USGS site metadata (checked Nov. 23, 2026) |
 | 5 | Proportionality (property check) | Multiply every continuous reading in case 2 by 2 | Mean doubles to `250.0000 cfs`; count stays `3` | Property: the mean scales linearly |
 | 6 | Category thresholds (property check) | Median 100 cfs; flows 75, 125, 74, 126 cfs | normal, normal, well below, well above | Web app spec section 3.9 boundary rules |
@@ -182,4 +182,7 @@ File > Export results… saves the selected gage's daily series and a summary (s
 
 ## 10. Validation results
 
-To be filled in after the first working version is validated.
+- **Offline validation, 2026-11-29:** `python -m pytest 02_validation` — 8 passed. Cases 1, 2, 3, 5, and 6 are covered by automated tests; feature 2 CSV/Excel output is also covered.
+- **Case 3, 2026-11-29:** The supplied CSV contains 34,792 valid readings with mean 30.4319691308 cfs, 34,792 provisional readings, and 22 estimated readings. This replaces the older 34,784 / 29.7189 expectation.
+- **Case 4, 2026-11-29:** Live USGS OGC API metadata returned drainage areas of 214.0 mi² for 10109000, 172.0 mi² for 10011500, and 709.0 mi² for 10125900.
+- **Live smoke checks, 2026-11-29:** USGS API reachable; 313 HUC 1601 gages loaded; site 10125900 resolved with coordinates; continuous data produced daily fallback rows; NLDI returned 85 upstream site IDs. The GUI should still be launched locally with `python app.py` for a window/display check.
