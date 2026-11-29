@@ -2,6 +2,12 @@
 
 ## 2026-11-29
 
+- **Asked:** Add two-gage comparison, upstream gage table/drainage shares, record-wide extrema, and NLDI relationship display.
+- **Changed:** Added comparison selection/overlay and relationship label, upstream gage table with area/share/incremental-area columns, record extrema display from the loaded history, and background NLDI loading.
+- **Worked:** Yes. All 8 validation tests pass, the app imports, and Python modules compile.
+
+## 2026-11-29
+
 - **Asked:** Add two-gage comparison, upstream gages/drainage shares, and full NLDI relationship display.
 - **Changed:** Updated the NLDI client to the current USGS API host and navigation format, including `UM`/`UT` gage discovery and relationship classification.
 - **Worked:** Yes. Live NLDI returned 85 upstream site IDs for 10125900; all 8 offline validation tests still pass.

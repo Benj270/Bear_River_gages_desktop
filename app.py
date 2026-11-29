@@ -31,6 +31,10 @@ class BearRiverApp(tk.Tk):
         self.latest: dict = {}
         self.selected: dict | None = None
         self.daily_rows: list[dict] = []
+        self.record_rows: list[dict] = []
+        self.comparison_site: dict | None = None
+        self.comparison_rows: list[dict] = []
+        self.comparison_relationship = "unavailable"
         self.api_mean_flow: float | None = None
         self.api_valid_count = 0
         self.replay_result: dict[str, object] = {}
@@ -103,6 +107,12 @@ class BearRiverApp(tk.Tk):
         ttk.Checkbutton(right, text="Include gages without recent data", variable=self.historical, command=self._render_gages).pack(anchor="w")
         ttk.Label(right, textvariable=self.details, justify="left", wraplength=360).pack(anchor="w", pady=10)
         ttk.Button(right, text="Open USGS page", command=self._open_usgs).pack(anchor="w")
+        compare_controls = ttk.Frame(right)
+        compare_controls.pack(fill="x", pady=(4, 0))
+        ttk.Button(compare_controls, text="Compare gage", command=self._compare_gage).pack(side="left")
+        ttk.Button(compare_controls, text="Exit comparison", command=self._clear_comparison).pack(side="left", padx=4)
+        self.relationship_label = ttk.Label(right, text="Comparison: off", wraplength=360)
+        self.relationship_label.pack(anchor="w", pady=(4, 0))
         ttk.Separator(right).pack(fill="x", pady=10)
         ttk.Label(right, text="Replay", font=("Segoe UI", 13, "bold")).pack(anchor="w")
         replay = ttk.Frame(right)
@@ -115,6 +125,12 @@ class BearRiverApp(tk.Tk):
         self.replay_slider = ttk.Scale(right, from_=0, to=1, command=self._slider_replay)
         self.replay_slider.pack(fill="x", pady=4)
         ttk.Label(right, text="Replay date; use the slider or step/play controls.", wraplength=360).pack(anchor="w", pady=4)
+        ttk.Label(right, text="Upstream gages", font=("Segoe UI", 13, "bold")).pack(anchor="w", pady=(6, 2))
+        self.upstream_table = ttk.Treeview(right, columns=("site", "name", "area", "share", "incremental"), show="headings", height=6)
+        for column, heading, width in (("site", "Site", 75), ("name", "Name", 150), ("area", "Area mi²", 70), ("share", "Share %", 60), ("incremental", "Increment mi²", 85)):
+            self.upstream_table.heading(column, text=heading)
+            self.upstream_table.column(column, width=width, anchor="w")
+        self.upstream_table.pack(fill="x", pady=2)
         ttk.Label(root, textvariable=self.status, relief="sunken", anchor="w").pack(fill="x", pady=(8, 0))
 
     def _load_gages(self) -> None:
@@ -179,9 +195,13 @@ class BearRiverApp(tk.Tk):
         visible = [g for g in self.gages if self.historical.get() or is_recent(g.get("age_days"))]
         self.selected = visible[selection[0]]
         gage = self.selected
+        self.comparison_site = None
+        self.comparison_rows = []
+        self.relationship_label.configure(text="Comparison: off")
         reading_time = parse_time(gage.get("time"))
         self.details.set(f"{gage['name']}\nUSGS {gage['site_no']}\nDrainage area: {gage.get('drainage_area') or 'Unavailable'} mi²\nLatest flow: {gage.get('flow') or 'Unavailable'} cfs\nReading: {reading_time or 'Unavailable'}\nApproval: {gage.get('approval') or 'Unavailable'}")
         threading.Thread(target=self._fetch_site_data, args=(gage["site_no"],), daemon=True).start()
+        threading.Thread(target=self._fetch_relations, args=(gage["site_no"],), daemon=True).start()
 
     def _fetch_site_data(self, site_no: str) -> None:
         end = date.today()
@@ -192,32 +212,102 @@ class BearRiverApp(tk.Tk):
             self.after(0, lambda error=exc: self.status.set(f"No daily flow data available: {error}"))
             return
         try:
+            record_rows = self.client.daily(site_no, date(1900, 1, 1), end)
+        except Exception:
+            record_rows = rows
+        try:
             continuous = self.client.continuous(site_no, start, end)
             self.api_mean_flow, self.api_valid_count = range_mean(row.get("flow") for row in continuous)
         except Exception:
             self.api_mean_flow = None
-        self.after(0, lambda: self._set_site_data(rows))
+        self.after(0, lambda: self._set_site_data(rows, record_rows))
 
-    def _set_site_data(self, rows: list[dict]) -> None:
+    def _set_site_data(self, rows: list[dict], record_rows: list[dict] | None = None) -> None:
         self.daily_rows = rows
+        self.record_rows = record_rows or rows
         self.file_menu.entryconfigure("Export results…", state="normal")
         self.replay_slider.configure(to=max(1, len(rows) - 1))
         self._plot_hydrograph()
         mean, count = range_mean(row.get("flow") for row in rows)
         high, high_date = extrema(rows, True)
         low, low_date = extrema(rows, False)
+        record_high, record_high_date = extrema(self.record_rows, True)
+        record_low, record_low_date = extrema(self.record_rows, False)
         self.status.set(f"Daily data loaded: {len(rows)} days; mean {mean:.4f} cfs from {count} valid readings" if mean is not None else "No daily flow data available")
         if self.selected:
             self.details.set(self.details.get() + f"\nAnnual high: {high:.1f} cfs ({high_date})" if high is not None else "")
             self.details.set(self.details.get() + f"\nAnnual low: {low:.1f} cfs ({low_date})" if low is not None else "")
+            self.details.set(self.details.get() + f"\nRecord high: {record_high:.1f} cfs ({record_high_date})" if record_high is not None else "")
+            self.details.set(self.details.get() + f"\nRecord low: {record_low:.1f} cfs ({record_low_date})" if record_low is not None else "")
+
+    def _fetch_relations(self, site_no: str) -> None:
+        try:
+            upstream_ids = self.client.upstream(site_no)
+        except Exception:
+            upstream_ids = []
+        self.after(0, lambda: self._set_upstream(upstream_ids))
+
+    def _set_upstream(self, site_ids: list[str]) -> None:
+        self.upstream_table.delete(*self.upstream_table.get_children())
+        if not self.selected:
+            return
+        selected_area = float(self.selected.get("drainage_area") or 0)
+        loaded = {gage.get("site_no"): gage for gage in self.gages}
+        previous_area = 0.0
+        for site_no in site_ids:
+            gage = loaded.get(site_no)
+            if not gage:
+                continue
+            area = float(gage.get("drainage_area") or 0)
+            share = area / selected_area * 100 if selected_area else None
+            incremental = max(0.0, area - previous_area) if previous_area else None
+            self.upstream_table.insert("", "end", values=(site_no, gage.get("name", ""), f"{area:.1f}", f"{share:.1f}" if share is not None else "", f"{incremental:.1f}" if incremental is not None else ""))
+            previous_area = area
+
+    def _compare_gage(self) -> None:
+        if not self.selected:
+            return
+        site_no = simpledialog.askstring("Compare gage", "Enter the second USGS site number:")
+        if not site_no or site_no == self.selected.get("site_no"):
+            return
+        comparison = next((gage for gage in self.gages if gage.get("site_no") == site_no.strip()), None)
+        if comparison is None:
+            messagebox.showerror("Compare gage", "That site is not in the loaded Bear River gage list.")
+            return
+        self.comparison_site = comparison
+        threading.Thread(target=self._fetch_comparison, args=(site_no.strip(),), daemon=True).start()
+
+    def _fetch_comparison(self, site_no: str) -> None:
+        try:
+            rows = self.client.daily(site_no, date.today() - timedelta(days=365), date.today())
+            relationship = self.client.relationship(self.selected["site_no"], site_no) if self.selected else "unavailable"
+        except Exception as exc:
+            self.after(0, lambda error=exc: messagebox.showerror("Compare gage", str(error)))
+            return
+        self.after(0, lambda: self._set_comparison(rows, relationship))
+
+    def _set_comparison(self, rows: list[dict], relationship: str) -> None:
+        self.comparison_rows = rows
+        self.comparison_relationship = relationship
+        self.relationship_label.configure(text=f"Comparison: {relationship}")
+        self._plot_hydrograph()
+
+    def _clear_comparison(self) -> None:
+        self.comparison_site = None
+        self.comparison_rows = []
+        self.relationship_label.configure(text="Comparison: off")
+        self._plot_hydrograph()
 
     def _plot_hydrograph(self) -> None:
         self.chart_axes.clear()
-        self.chart_axes.plot([row.get("date") for row in self.daily_rows], [row.get("flow") for row in self.daily_rows], color="#2F80ED", linewidth=1.2)
+        self.chart_axes.plot([row.get("date") for row in self.daily_rows], [row.get("flow") for row in self.daily_rows], color="#2F80ED", linewidth=1.2, label=self.selected.get("site_no", "Selected") if self.selected else "Selected")
+        if self.comparison_rows and self.comparison_site:
+            self.chart_axes.plot([row.get("date") for row in self.comparison_rows], [row.get("flow") for row in self.comparison_rows], color="#8B5A2B", linewidth=1.2, label=self.comparison_site.get("site_no", "Comparison"))
         self.chart_axes.set_title("Daily discharge hydrograph")
         self.chart_axes.set_xlabel("Date")
         self.chart_axes.set_ylabel("Flow (cfs)")
         self.chart_axes.grid(True, alpha=0.25)
+        self.chart_axes.legend(loc="best")
         self.figure.autofmt_xdate()
         self.chart_canvas.draw_idle()
 
