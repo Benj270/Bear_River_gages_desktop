@@ -2,6 +2,12 @@
 
 ## 2026-11-29
 
+- **Asked:** Add the missing map/data workflow features and address stale validation case 3.
+- **Changed:** Repaired USGS gage normalization to use the API's `monitoring_location_number`/feature ID, changed date filters to OGC `datetime`, and added continuous-to-daily fallback aggregation when a site has no daily records.
+- **Worked:** Yes. Live checks found 313 basin gages, resolved site 10125900 with `709.0 mi²`, and returned 8 daily fallback rows for the test week. Offline validation remains 8/8 passing.
+
+## 2026-11-29
+
 - **Asked:** Add feature 2 from `spec.md`.
 - **Changed:** Added `File > Export results…` for CSV and Excel output. CSV exports contain daily flows followed by a summary section; Excel exports contain `Daily flows` and `Summary` sheets with units in headers. Export includes gage metadata, range mean/count, date range, extrema, and replay results.
 - **Worked:** Yes. Both output formats are covered by tests; all 8 validation tests pass and Python modules compile.

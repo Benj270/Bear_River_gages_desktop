@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterator
 
@@ -47,15 +48,24 @@ class UsgsClient:
         return result
 
     def daily(self, site_no: str, start: date, end: date) -> list[dict[str, Any]]:
-        params = {"monitoring_location_id": f"USGS-{site_no}", "parameter_code": "00060", "statistic_id": "00003", "startDT": start.isoformat(), "endDT": end.isoformat(), "limit": 1000}
+        params = {"monitoring_location_id": f"USGS-{site_no}", "parameter_code": "00060", "statistic_id": "00003", "datetime": f"{start.isoformat()}T00:00:00Z/{end.isoformat()}T23:59:59Z", "limit": 1000}
         rows = []
         for item in self._items("daily", params):
             props = item.get("properties", item)
             rows.append({"date": str(props.get("time", props.get("date", "")))[:10], "flow": props.get("value")})
-        return rows
+        if rows:
+            return rows
+        continuous = self.continuous(site_no, start, end)
+        grouped: dict[str, list[float]] = defaultdict(list)
+        for row in continuous:
+            try:
+                grouped[str(row["time"])[:10]].append(float(row["flow"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+        return [{"date": day, "flow": sum(values) / len(values)} for day, values in sorted(grouped.items())]
 
     def continuous(self, site_no: str, start: date, end: date) -> list[dict[str, Any]]:
-        params = {"monitoring_location_id": f"USGS-{site_no}", "parameter_code": "00060", "statistic_id": "00011", "startDT": start.isoformat(), "endDT": end.isoformat(), "limit": 1000}
+        params = {"monitoring_location_id": f"USGS-{site_no}", "parameter_code": "00060", "statistic_id": "00011", "datetime": f"{start.isoformat()}T00:00:00Z/{end.isoformat()}T23:59:59Z", "limit": 1000}
         rows = []
         for item in self._items("continuous", params):
             props = item.get("properties", item)
@@ -75,8 +85,10 @@ class UsgsClient:
     @staticmethod
     def _normalize_gage(item: dict[str, Any]) -> dict[str, Any]:
         props = item.get("properties", item)
-        site = str(props.get("monitoring_location_id", props.get("site_no", ""))).replace("USGS-", "")
-        return {"site_no": site, "name": props.get("monitoring_location_name", props.get("name", site)), "drainage_area": props.get("drainage_area"), "latitude": props.get("latitude"), "longitude": props.get("longitude")}
+        geometry = item.get("geometry", {})
+        coordinates = geometry.get("coordinates", [None, None])
+        site = str(props.get("monitoring_location_number", props.get("monitoring_location_id", props.get("site_no", item.get("id", ""))))).replace("USGS-", "")
+        return {"site_no": site, "name": props.get("monitoring_location_name", props.get("name", site)), "drainage_area": props.get("drainage_area"), "latitude": coordinates[1], "longitude": coordinates[0]}
 
 
 def parse_time(value: Any) -> datetime | None:
