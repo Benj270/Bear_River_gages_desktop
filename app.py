@@ -83,7 +83,7 @@ class BearRiverApp(tk.Tk):
             gages = self.client.gages()
             latest = self.client.latest_flows()
         except Exception as exc:
-            self.after(0, lambda: self.status.set(f"USGS data is unavailable: {exc}"))
+            self.after(0, lambda error=exc: self.status.set(f"USGS data is unavailable: {error}"))
             return
         now = datetime.now(timezone.utc)
         for gage in gages:
@@ -123,7 +123,7 @@ class BearRiverApp(tk.Tk):
         try:
             rows = self.client.daily(site_no, start, end)
         except Exception as exc:
-            self.after(0, lambda: self.status.set(f"No daily flow data available: {exc}"))
+            self.after(0, lambda error=exc: self.status.set(f"No daily flow data available: {error}"))
             return
         self.after(0, lambda: self._set_site_data(rows))
 
