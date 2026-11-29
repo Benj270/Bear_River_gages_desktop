@@ -2,6 +2,12 @@
 
 ## 2026-11-29
 
+- **Asked:** Document that the project is inside a second folder and explain how to run it from that folder.
+- **Changed:** Added the nested-folder layout, inner project-root instructions, Windows install/run commands, and validation command to `README.md`.
+- **Worked:** Yes. Documentation was updated; no application code changed.
+
+## 2026-11-29
+
 - **Asked:** Add two-gage comparison, upstream gage table/drainage shares, record-wide extrema, and NLDI relationship display.
 - **Changed:** Added comparison selection/overlay and relationship label, upstream gage table with area/share/incremental-area columns, record extrema display from the loaded history, and background NLDI loading.
 - **Worked:** Yes. All 8 validation tests pass, the app imports, and Python modules compile.
