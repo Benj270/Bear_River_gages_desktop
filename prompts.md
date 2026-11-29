@@ -2,6 +2,18 @@
 
 ## 2026-11-29
 
+- **Asked:** Commit the changes after each change we make.
+- **Changed:** Added the commit-after-each-change rule to `AGENTS.md`; committed this rule together with the previously saved 10125900 CSV and its prompt-log entry.
+- **Worked:** Yes. Future changes will be committed separately before the next change begins.
+
+## 2026-11-29
+
+- **Asked:** Supplied the USGS continuous time-series CSV for site 10125900 and the desktop-app specification.
+- **Changed:** Saved the supplied export as `01_data/USGS-10125900-primary-time-series.csv` and checked its numeric readings.
+- **Worked:** The file contains 34,792 valid readings with a mean of 30.4320 cfs, from 2025-11-29 19:00 UTC through 2026-11-29 18:30 UTC. This does not match validation case 3's older expected window/count/mean (34,784; 29.7189 cfs), so that case needs its expected values refreshed or the original export supplied.
+
+## 2026-11-29
+
 - **Asked:** Port the Bear River Gages web app (`Benj270/Bear_River_gages_app`) to a Tkinter desktop app for the CCE 270 desktop homework (Option A). Start with the spec.
 - **Changed:** Created `AGENTS.md` (prompt-log rule, calc/network/UI file split, rerun validation after every change), `spec.md` with the seven sections plus Added features (open a USGS CSV export; export results to CSV/Excel), Platform, and an empty Validation results section, and this log. Chose to leave FEMA overlays, map reach highlighting, and peak-lag timing out of the desktop version.
 - **Worked:** Yes for the spec. No app code yet. The USGS API could not be reached from the agent's workspace, so live checks must run on the user's computer.

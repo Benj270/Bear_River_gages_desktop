@@ -1,5 +1,6 @@
 # Project Agent Notes
 - After each request, add an entry to prompts.md: what I asked, what you changed, and whether it worked.
+- After each change, create a Git commit before starting the next change.
 - After every code change, rerun the validation cases in `spec.md` section 6 (`python -m pytest 02_validation`) and report the results before moving on.
 - Add one feature at a time. Do not start the next workflow step until I ask.
 
