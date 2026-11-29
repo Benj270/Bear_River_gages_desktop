@@ -2,6 +2,12 @@
 
 ## 2026-11-29
 
+- **Asked:** Add two-gage comparison, upstream gages/drainage shares, and full NLDI relationship display.
+- **Changed:** Updated the NLDI client to the current USGS API host and navigation format, including `UM`/`UT` gage discovery and relationship classification.
+- **Worked:** Yes. Live NLDI returned 85 upstream site IDs for 10125900; all 8 offline validation tests still pass.
+
+## 2026-11-29
+
 - **Asked:** Add the actual map, gage markers, embedded hydrograph, and replay controls.
 - **Changed:** Replaced the placeholder map with USGS Topo tiles and live markers, embedded a matplotlib daily-discharge chart with toolbar, and added replay slider, step, and play controls.
 - **Worked:** Yes. All 8 validation tests pass and Python modules compile.

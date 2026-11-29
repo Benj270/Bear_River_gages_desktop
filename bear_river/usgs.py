@@ -10,7 +10,7 @@ import requests
 
 
 OGC_ROOT = "https://api.waterdata.usgs.gov/ogcapi/v1"
-NLDI_ROOT = "https://labs.waterdata.usgs.gov/api/nldi"
+NLDI_ROOT = "https://api.water.usgs.gov/nldi"
 
 
 class UsgsClient:
@@ -73,14 +73,22 @@ class UsgsClient:
         return rows
 
     def upstream(self, site_no: str) -> list[str]:
-        url = f"{NLDI_ROOT}/linked-data/nwissite/USGS-{site_no}/navigation/UM,UT"
-        payload = self._get_json(url)
         sites = []
-        for feature in payload.get("features", []):
-            identifier = feature.get("properties", {}).get("identifier", "")
-            if identifier.startswith("USGS-"):
-                sites.append(identifier.removeprefix("USGS-"))
+        for mode in ("UM", "UT"):
+            url = f"{NLDI_ROOT}/linked-data/nwissite/USGS-{site_no}/navigation/{mode}/nwissite"
+            payload = self._get_json(url, {"distance": 9999})
+            for feature in payload.get("features", []):
+                identifier = feature.get("properties", {}).get("identifier", "")
+                if identifier.startswith("USGS-"):
+                    sites.append(identifier.removeprefix("USGS-"))
         return sites
+
+    def relationship(self, primary_site: str, comparison_site: str) -> str:
+        if comparison_site in self.upstream(primary_site):
+            return "primary is downstream of comparison"
+        if primary_site in self.upstream(comparison_site):
+            return "primary is upstream of comparison"
+        return "connected relationship unavailable"
 
     @staticmethod
     def _normalize_gage(item: dict[str, Any]) -> dict[str, Any]:
