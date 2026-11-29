@@ -8,6 +8,13 @@ from datetime import date, datetime, timedelta, timezone
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from matplotlib.figure import Figure
+try:
+    from tkintermapview import TkinterMapView
+except ImportError:
+    TkinterMapView = None
+
 from bear_river.calcs import classify_flow, extrema, is_recent, median_for_date, range_mean, recency_age_days
 from bear_river.csv_import import CsvImportError, CsvSummary, summarize_usgs_csv
 from bear_river.result_export import ExportError, export_results
@@ -28,6 +35,8 @@ class BearRiverApp(tk.Tk):
         self.api_valid_count = 0
         self.replay_result: dict[str, object] = {}
         self.replay_date = date.today()
+        self.playing = False
+        self.map_markers: list[object] = []
         self._build_ui()
         self._load_gages()
 
@@ -57,14 +66,33 @@ class BearRiverApp(tk.Tk):
 
         left = ttk.Frame(panes, padding=6)
         panes.add(left, weight=3)
-        self.map_area = tk.Canvas(left, background="#dcecf5", highlightthickness=0)
-        self.map_area.pack(fill="both", expand=True)
-        self.map_area.create_text(20, 20, anchor="nw", text="Bear River Basin map\n(USGS basemap loads when tkintermapview is installed)", fill="#224b5f", font=("Segoe UI", 12))
+        if TkinterMapView is not None:
+            self.map_area = TkinterMapView(left, corner_radius=0)
+            self.map_area.pack(fill="both", expand=True)
+            self.map_area.set_tile_server("https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}")
+            self.map_area.set_position(41.6, -111.3)
+            self.map_area.set_zoom(8)
+        else:
+            self.map_area = tk.Canvas(left, background="#dcecf5", highlightthickness=0)
+            self.map_area.pack(fill="both", expand=True)
+            self.map_area.create_text(20, 20, anchor="nw", text="USGS Topo map unavailable: install tkintermapview", fill="#224b5f", font=("Segoe UI", 12))
         controls = ttk.Frame(left)
         controls.pack(fill="x", pady=(8, 0))
         ttk.Checkbutton(controls, text="Include historical gages", variable=self.historical, command=self._render_gages).pack(side="left")
+        ttk.Button(controls, text="-", width=3, command=lambda: self.map_area.set_zoom(max(0, self.map_area.zoom - 1)) if TkinterMapView is not None else None).pack(side="right")
+        ttk.Button(controls, text="+", width=3, command=lambda: self.map_area.set_zoom(min(18, self.map_area.zoom + 1)) if TkinterMapView is not None else None).pack(side="right", padx=(0, 4))
         ttk.Button(controls, text="−", width=3, command=lambda: None).pack(side="right")
         ttk.Button(controls, text="+", width=3, command=lambda: None).pack(side="right", padx=(0, 4))
+        chart_frame = ttk.Frame(left)
+        chart_frame.pack(fill="both", expand=True, pady=(8, 0))
+        self.figure = Figure(figsize=(6, 3), dpi=100)
+        self.chart_axes = self.figure.add_subplot(111)
+        self.chart_axes.set_title("Daily discharge hydrograph")
+        self.chart_axes.set_xlabel("Date")
+        self.chart_axes.set_ylabel("Flow (cfs)")
+        self.chart_canvas = FigureCanvasTkAgg(self.figure, master=chart_frame)
+        self.chart_canvas.get_tk_widget().pack(fill="both", expand=True)
+        NavigationToolbar2Tk(self.chart_canvas, chart_frame).update()
 
         right = ttk.Frame(panes, padding=6)
         panes.add(right, weight=2)
@@ -79,9 +107,14 @@ class BearRiverApp(tk.Tk):
         ttk.Label(right, text="Replay", font=("Segoe UI", 13, "bold")).pack(anchor="w")
         replay = ttk.Frame(right)
         replay.pack(fill="x")
+        ttk.Button(replay, text="<", command=lambda: self._step_replay(-1)).pack(side="left")
+        ttk.Button(replay, text="Play", command=self._toggle_play).pack(side="left", padx=4)
+        ttk.Button(replay, text=">", command=lambda: self._step_replay(1)).pack(side="left")
         ttk.Entry(replay, textvariable=self.replay_var, width=12).pack(side="left")
         ttk.Button(replay, text="Update", command=self._update_replay).pack(side="left", padx=4)
-        ttk.Label(right, text="Daily hydrograph and upstream details appear here after a selection.", wraplength=360).pack(anchor="w", pady=10)
+        self.replay_slider = ttk.Scale(right, from_=0, to=1, command=self._slider_replay)
+        self.replay_slider.pack(fill="x", pady=4)
+        ttk.Label(right, text="Replay date; use the slider or step/play controls.", wraplength=360).pack(anchor="w", pady=4)
         ttk.Label(root, textvariable=self.status, relief="sunken", anchor="w").pack(fill="x", pady=(8, 0))
 
     def _load_gages(self) -> None:
@@ -104,6 +137,7 @@ class BearRiverApp(tk.Tk):
     def _set_gages(self, gages: list[dict]) -> None:
         self.gages = gages
         self._render_gages()
+        self._render_map()
         self.status.set(f"{sum(is_recent(g.get('age_days')) for g in gages)} recent gages found")
 
     def _render_gages(self) -> None:
@@ -114,6 +148,29 @@ class BearRiverApp(tk.Tk):
             flow = gage.get("flow")
             flow_text = f"{float(flow):.1f} cfs" if flow is not None else "no recent flow"
             self.gage_list.insert(tk.END, f"{gage['site_no']} — {gage['name']} ({flow_text})")
+
+    def _render_map(self) -> None:
+        if TkinterMapView is None:
+            return
+        self.map_area.delete_all_marker()
+        self.map_markers = []
+        for gage in self.gages:
+            if not self.historical.get() and not is_recent(gage.get("age_days")):
+                continue
+            if gage.get("latitude") is None or gage.get("longitude") is None:
+                continue
+            marker = self.map_area.set_marker(gage["latitude"], gage["longitude"], text=gage["site_no"], command=self._map_marker_selected)
+            self.map_markers.append(marker)
+
+    def _map_marker_selected(self, marker: object) -> None:
+        site_no = str(getattr(marker, "text", ""))
+        visible = [g for g in self.gages if self.historical.get() or is_recent(g.get("age_days"))]
+        for gage in visible:
+            if gage.get("site_no") == site_no:
+                self.gage_list.selection_clear(0, tk.END)
+                self.gage_list.selection_set(visible.index(gage))
+                self._select_gage(None)
+                return
 
     def _select_gage(self, _event: object) -> None:
         selection = self.gage_list.curselection()
@@ -144,6 +201,8 @@ class BearRiverApp(tk.Tk):
     def _set_site_data(self, rows: list[dict]) -> None:
         self.daily_rows = rows
         self.file_menu.entryconfigure("Export results…", state="normal")
+        self.replay_slider.configure(to=max(1, len(rows) - 1))
+        self._plot_hydrograph()
         mean, count = range_mean(row.get("flow") for row in rows)
         high, high_date = extrema(rows, True)
         low, low_date = extrema(rows, False)
@@ -151,6 +210,16 @@ class BearRiverApp(tk.Tk):
         if self.selected:
             self.details.set(self.details.get() + f"\nAnnual high: {high:.1f} cfs ({high_date})" if high is not None else "")
             self.details.set(self.details.get() + f"\nAnnual low: {low:.1f} cfs ({low_date})" if low is not None else "")
+
+    def _plot_hydrograph(self) -> None:
+        self.chart_axes.clear()
+        self.chart_axes.plot([row.get("date") for row in self.daily_rows], [row.get("flow") for row in self.daily_rows], color="#2F80ED", linewidth=1.2)
+        self.chart_axes.set_title("Daily discharge hydrograph")
+        self.chart_axes.set_xlabel("Date")
+        self.chart_axes.set_ylabel("Flow (cfs)")
+        self.chart_axes.grid(True, alpha=0.25)
+        self.figure.autofmt_xdate()
+        self.chart_canvas.draw_idle()
 
     def _update_replay(self) -> None:
         try:
@@ -162,7 +231,42 @@ class BearRiverApp(tk.Tk):
         median_flow = median_for_date(self.daily_rows, target)
         category = classify_flow(flow, median_flow)
         self.replay_result = {"date": target, "flow": flow, "median": median_flow, "category": category}
+        self._mark_replay_date(target)
         self.status.set(f"Replay {target}: {flow if flow is not None else 'no data'} cfs; median {median_flow if median_flow is not None else 'no data'}; {category}")
+
+    def _mark_replay_date(self, target: date) -> None:
+        self._plot_hydrograph()
+        self.chart_axes.axvline(target.isoformat(), color="#D97706", linestyle="--", label="Replay date")
+        self.chart_canvas.draw_idle()
+
+    def _slider_replay(self, value: str) -> None:
+        if self.daily_rows:
+            index = min(len(self.daily_rows) - 1, max(0, int(float(value))))
+            self.replay_var.set(str(self.daily_rows[index].get("date", ""))[:10])
+
+    def _step_replay(self, step: int) -> None:
+        if not self.daily_rows:
+            return
+        current = int(float(self.replay_slider.get()))
+        target = min(len(self.daily_rows) - 1, max(0, current + step))
+        self.replay_slider.set(target)
+        self._slider_replay(str(target))
+        self._update_replay()
+
+    def _toggle_play(self) -> None:
+        self.playing = not self.playing
+        if self.playing:
+            self._play_step()
+
+    def _play_step(self) -> None:
+        if not self.playing or not self.daily_rows:
+            return
+        current = int(float(self.replay_slider.get()))
+        if current >= len(self.daily_rows) - 1:
+            self.playing = False
+            return
+        self._step_replay(1)
+        self.after(500, self._play_step)
 
     def _open_usgs(self) -> None:
         if self.selected:
