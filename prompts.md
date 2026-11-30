@@ -2,6 +2,12 @@
 
 ## 2026-11-29
 
+- **Asked:** Diagnose the empty 10092700 hydrograph, default replay to the latest daily date, fit the HUC map on load, remove map zoom buttons, recolor markers after history loads, make the interface scrollable, and rerun validation.
+- **Changed:** Fixed pandas conversion by using Series before `isna()`, added hydrograph row-count diagnostics and a plotting regression test, set replay date/slider to the latest valid daily row, deferred HUC fitting until map layout, removed map +/- buttons, recolored the selected marker from its loaded history category, and wrapped the UI in a vertical scrollbar.
+- **Worked:** Yes. `python -m pytest 02_validation` passes all 9 tests and all Python files compile.
+
+## 2026-11-29
+
 - **Asked:** Fix hydrograph axes, marker shapes/colors, HUC fitting/boundary, local timestamps, flow rounding, duplicate controls, and unavailable drainage-area display; rerun validation.
 - **Changed:** Coerced hydrograph dates/flows with pandas and formatted dates, added unlabeled category-colored circle/diamond icons, fetched and fit the HUC 1601 WBD boundary, displayed Mountain local time with its abbreviation, rounded latest flow, removed duplicate controls, and omitted the drainage-area unit when unavailable.
 - **Worked:** Yes. `python -m pytest 02_validation` passes all 8 tests and all Python files compile.

@@ -66,8 +66,17 @@ class BearRiverApp(tk.Tk):
         menu.add_cascade(label="File", menu=file_menu)
         self.config(menu=menu)
 
-        root = ttk.Frame(self, padding=10)
-        root.pack(fill="both", expand=True)
+        scroll_container = ttk.Frame(self)
+        scroll_container.pack(fill="both", expand=True)
+        scroll_canvas = tk.Canvas(scroll_container, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(scroll_container, orient="vertical", command=scroll_canvas.yview)
+        scrollbar.pack(side="right", fill="y")
+        scroll_canvas.pack(side="left", fill="both", expand=True)
+        scroll_canvas.configure(yscrollcommand=scrollbar.set)
+        root = ttk.Frame(scroll_canvas, padding=10)
+        root_window = scroll_canvas.create_window((0, 0), window=root, anchor="nw")
+        root.bind("<Configure>", lambda _event: scroll_canvas.configure(scrollregion=scroll_canvas.bbox("all")))
+        scroll_canvas.bind("<Configure>", lambda event: scroll_canvas.itemconfigure(root_window, width=event.width))
         ttk.Label(root, text="Bear River Gage Data", font=("Segoe UI", 18, "bold")).pack(anchor="w")
         ttk.Label(root, text="USGS stream gages in the Bear River Basin (HUC 1601)").pack(anchor="w", pady=(0, 8))
         panes = ttk.PanedWindow(root, orient="horizontal")
@@ -88,8 +97,6 @@ class BearRiverApp(tk.Tk):
         controls = ttk.Frame(left)
         controls.pack(fill="x", pady=(8, 0))
         ttk.Checkbutton(controls, text="Include historical gages", variable=self.historical, command=self._render_gages).pack(side="left")
-        ttk.Button(controls, text="-", width=3, command=lambda: self.map_area.set_zoom(max(0, self.map_area.zoom - 1)) if TkinterMapView is not None else None).pack(side="right")
-        ttk.Button(controls, text="+", width=3, command=lambda: self.map_area.set_zoom(min(18, self.map_area.zoom + 1)) if TkinterMapView is not None else None).pack(side="right", padx=(0, 4))
         chart_frame = ttk.Frame(left)
         chart_frame.pack(fill="both", expand=True, pady=(8, 0))
         self.figure = Figure(figsize=(6, 3), dpi=100)
@@ -181,12 +188,7 @@ class BearRiverApp(tk.Tk):
         for ring in self.map_boundary:
             self.map_area.set_polygon(ring, outline_color="#1F4E79", fill_color=None, border_width=2)
         if self.map_boundary:
-            positions = [point for ring in self.map_boundary for point in ring]
-            north = max(point[0] for point in positions)
-            south = min(point[0] for point in positions)
-            west = min(point[1] for point in positions)
-            east = max(point[1] for point in positions)
-            self.map_area.fit_bounding_box((north, west), (south, east))
+            self.after_idle(self._fit_map_to_boundary)
         for gage in self.gages:
             if not self.historical.get() and not is_recent(gage.get("age_days")):
                 continue
@@ -207,6 +209,16 @@ class BearRiverApp(tk.Tk):
                 self.gage_list.selection_set(visible.index(gage))
                 self._select_gage(None)
                 return
+
+    def _fit_map_to_boundary(self) -> None:
+        if TkinterMapView is None or not self.map_boundary:
+            return
+        positions = [point for ring in self.map_boundary for point in ring]
+        north = max(point[0] for point in positions)
+        south = min(point[0] for point in positions)
+        west = min(point[1] for point in positions)
+        east = max(point[1] for point in positions)
+        self.map_area.fit_bounding_box((north, west), (south, east))
 
     def _select_gage(self, _event: object) -> None:
         selection = self.gage_list.curselection()
@@ -253,6 +265,11 @@ class BearRiverApp(tk.Tk):
         self.record_rows = record_rows or rows
         self.file_menu.entryconfigure("Export results…", state="normal")
         self.replay_slider.configure(to=max(1, len(rows) - 1))
+        self._set_replay_to_latest(rows)
+        if self.selected:
+            replay_flow = self.replay_result.get("flow")
+            self.selected["category"] = classify_flow(replay_flow if isinstance(replay_flow, (int, float)) else None, median_for_date(self.record_rows, self.replay_date))
+            self._render_map()
         self._plot_hydrograph()
         mean, count = range_mean(row.get("flow") for row in rows)
         high, high_date = extrema(rows, True)
@@ -339,10 +356,21 @@ class BearRiverApp(tk.Tk):
         self.chart_canvas.draw_idle()
 
     def _plot_rows(self, rows: list[dict], *, color: str, label: str) -> None:
-        dates = pd.to_datetime([row.get("date") for row in rows], errors="coerce")
-        flows = pd.to_numeric([row.get("flow") for row in rows], errors="coerce")
-        valid = ~(dates.isna() | flows.isna())
-        self.chart_axes.plot(dates[valid], flows[valid], color=color, linewidth=1.2, label=label)
+        dates, flows = prepare_plot_data(rows)
+        print(f"Hydrograph rows fetched: {len(rows)}; non-NaN rows after conversion: {len(dates)}")
+        self.chart_axes.plot(dates, flows, color=color, linewidth=1.2, label=label)
+
+    def _set_replay_to_latest(self, rows: list[dict]) -> None:
+        dates = pd.to_datetime(pd.Series([row.get("date") for row in rows]), errors="coerce")
+        flows = pd.to_numeric(pd.Series([row.get("flow") for row in rows]), errors="coerce")
+        valid = dates.notna() & flows.notna()
+        if not valid.any():
+            return
+        latest_index = dates[valid].idxmax()
+        self.replay_date = dates.iloc[latest_index].date()
+        self.replay_var.set(self.replay_date.isoformat())
+        self.replay_slider.set(latest_index)
+        self.replay_result = {"date": self.replay_date, "flow": float(flows.iloc[latest_index])}
 
     def _marker_icon(self, shape: str, color: str) -> tk.PhotoImage:
         key = (shape, color)
@@ -377,7 +405,7 @@ class BearRiverApp(tk.Tk):
 
     def _mark_replay_date(self, target: date) -> None:
         self._plot_hydrograph()
-        self.chart_axes.axvline(target.isoformat(), color="#D97706", linestyle="--", label="Replay date")
+        self.chart_axes.axvline(datetime.combine(target, datetime.min.time()), color="#D97706", linestyle="--", label="Replay date")
         self.chart_canvas.draw_idle()
 
     def _slider_replay(self, value: str) -> None:
@@ -446,6 +474,13 @@ class BearRiverApp(tk.Tk):
             messagebox.showerror("Export results", str(exc))
             return
         self.status.set(f"Exported results to {path}")
+
+
+def prepare_plot_data(rows: list[dict]) -> tuple[list[pd.Timestamp], list[float]]:
+    dates = pd.to_datetime(pd.Series([row.get("date") for row in rows]), errors="coerce")
+    flows = pd.to_numeric(pd.Series([row.get("flow") for row in rows]), errors="coerce")
+    valid = dates.notna() & flows.notna()
+    return dates[valid].tolist(), flows[valid].astype(float).tolist()
 
 
 def format_local_time(value: datetime) -> str:
