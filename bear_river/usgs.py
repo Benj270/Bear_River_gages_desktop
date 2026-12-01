@@ -29,9 +29,7 @@ class UsgsClient:
         while url:
             payload = self._get_json(url, params if "?" not in url else None)
             yield from payload.get("features", payload.get("items", []))
-            url = payload.get("links", [{}])[-1].get("href") if payload.get("links") else None
-            if url and "rel=next" not in str(payload.get("links")):
-                url = next((link.get("href") for link in payload.get("links", []) if link.get("rel") == "next"), None)
+            url = next((link.get("href") for link in payload.get("links", []) if link.get("rel") == "next"), None)
             params = None
 
     def gages(self) -> list[dict[str, Any]]:
@@ -90,7 +88,7 @@ class UsgsClient:
                 identifier = feature.get("properties", {}).get("identifier", "")
                 if identifier.startswith("USGS-"):
                     sites.append(identifier.removeprefix("USGS-"))
-        return sites
+        return list(dict.fromkeys(sites))
 
     def relationship(self, primary_site: str, comparison_site: str) -> str:
         if comparison_site in self.upstream(primary_site):
@@ -105,7 +103,8 @@ class UsgsClient:
         geometry = item.get("geometry", {})
         coordinates = geometry.get("coordinates", [None, None])
         site = str(props.get("monitoring_location_number", props.get("monitoring_location_id", props.get("site_no", item.get("id", ""))))).replace("USGS-", "")
-        return {"site_no": site, "name": props.get("monitoring_location_name", props.get("name", site)), "drainage_area": props.get("drainage_area"), "latitude": coordinates[1], "longitude": coordinates[0]}
+        timezone_name = props.get("time_zone") or props.get("timezone") or props.get("time_zone_name")
+        return {"site_no": site, "name": props.get("monitoring_location_name", props.get("name", site)), "drainage_area": props.get("drainage_area"), "latitude": coordinates[1], "longitude": coordinates[0], "timezone": timezone_name}
 
 
 def parse_time(value: Any) -> datetime | None:

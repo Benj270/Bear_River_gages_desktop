@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import tkinter as tk
@@ -35,6 +36,8 @@ class BearRiverApp(tk.Tk):
         self.selected: dict | None = None
         self.daily_rows: list[dict] = []
         self.record_rows: list[dict] = []
+        self.continuous_rows: list[dict] = []
+        self.displayed_year: int | None = None
         self.comparison_site: dict | None = None
         self.comparison_rows: list[dict] = []
         self.comparison_relationship = "unavailable"
@@ -45,7 +48,9 @@ class BearRiverApp(tk.Tk):
         self.playing = False
         self.map_markers: list[object] = []
         self.map_boundary: list[list[tuple[float, float]]] = []
-        self.marker_icons: dict[tuple[str, str], tk.PhotoImage] = {}
+        self.upstream_site_ids: set[str] = set()
+        self.gage_histories: dict[str, list[dict]] = {}
+        self.marker_icons: dict[tuple[str, str, str], tk.PhotoImage] = {}
         self._build_ui()
         self._load_gages()
 
@@ -54,6 +59,8 @@ class BearRiverApp(tk.Tk):
         self.site_var = tk.StringVar(value="Select a gage")
         self.details = tk.StringVar(value="No gage selected")
         self.replay_var = tk.StringVar(value=self.replay_date.isoformat())
+        self.year_var = tk.StringVar(value=str(self.replay_date.year))
+        self.range_mean_details = tk.StringVar(value="Mean of 15-minute readings: No data available")
         self.historical = tk.BooleanVar(value=False)
 
         menu = tk.Menu(self)
@@ -97,6 +104,9 @@ class BearRiverApp(tk.Tk):
         controls = ttk.Frame(left)
         controls.pack(fill="x", pady=(8, 0))
         ttk.Checkbutton(controls, text="Include historical gages", variable=self.historical, command=self._render_gages).pack(side="left")
+        ttk.Button(controls, text="−", width=3, command=lambda: self._change_zoom(-1)).pack(side="right")
+        ttk.Button(controls, text="+", width=3, command=lambda: self._change_zoom(1)).pack(side="right", padx=(2, 0))
+        ttk.Label(controls, text="Zoom").pack(side="right", padx=(8, 2))
         chart_frame = ttk.Frame(left)
         chart_frame.pack(fill="both", expand=True, pady=(8, 0))
         self.figure = Figure(figsize=(6, 3), dpi=100)
@@ -107,6 +117,8 @@ class BearRiverApp(tk.Tk):
         self.chart_canvas = FigureCanvasTkAgg(self.figure, master=chart_frame)
         self.chart_canvas.get_tk_widget().pack(fill="both", expand=True)
         NavigationToolbar2Tk(self.chart_canvas, chart_frame).update()
+        ttk.Label(left, textvariable=self.range_mean_details, anchor="w").pack(fill="x", pady=(2, 0))
+        ttk.Label(left, text="● recent   ◆ historical   blue below normal   green normal   orange above normal   gray unavailable", anchor="w", wraplength=760).pack(fill="x")
 
         right = ttk.Frame(panes, padding=6)
         panes.add(right, weight=2)
@@ -129,6 +141,11 @@ class BearRiverApp(tk.Tk):
         ttk.Button(replay, text="<", command=lambda: self._step_replay(-1)).pack(side="left")
         ttk.Button(replay, text="Play", command=self._toggle_play).pack(side="left", padx=4)
         ttk.Button(replay, text=">", command=lambda: self._step_replay(1)).pack(side="left")
+        ttk.Button(replay, text="7d", command=lambda: self._step_replay(7)).pack(side="left", padx=(4, 0))
+        ttk.Button(replay, text="30d", command=lambda: self._step_replay(30)).pack(side="left", padx=(2, 0))
+        ttk.Label(replay, text="Year").pack(side="left", padx=(8, 2))
+        ttk.Entry(replay, textvariable=self.year_var, width=6).pack(side="left")
+        ttk.Button(replay, text="Load year", command=self._update_year).pack(side="left", padx=4)
         ttk.Entry(replay, textvariable=self.replay_var, width=12).pack(side="left")
         ttk.Button(replay, text="Update", command=self._update_replay).pack(side="left", padx=4)
         self.replay_slider = ttk.Scale(right, from_=0, to=1, command=self._slider_replay)
@@ -169,6 +186,33 @@ class BearRiverApp(tk.Tk):
         self._render_gages()
         self._render_map()
         self.status.set(f"{sum(is_recent(g.get('age_days')) for g in gages)} recent gages found")
+        threading.Thread(target=self._load_marker_histories, args=(gages,), daemon=True).start()
+
+    def _load_marker_histories(self, gages: list[dict]) -> None:
+        def load(gage: dict) -> tuple[str, list[dict]]:
+            rows = self.client.daily(gage["site_no"], date(1900, 1, 1), date.today())
+            return gage["site_no"], rows
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(load, gage) for gage in gages]
+            for future in as_completed(futures):
+                try:
+                    site_no, rows = future.result()
+                except Exception:
+                    continue
+                self.after(0, lambda site_no=site_no, rows=rows: self._set_marker_history(site_no, rows))
+
+    def _set_marker_history(self, site_no: str, rows: list[dict]) -> None:
+        self.gage_histories[site_no] = rows
+        gage = next((item for item in self.gages if item.get("site_no") == site_no), None)
+        if gage is not None:
+            flow = next((row.get("flow") for row in rows if str(row.get("date", ""))[:10] == self.replay_date.isoformat()), None)
+            try:
+                current_flow = float(flow) if flow is not None else None
+            except (TypeError, ValueError):
+                current_flow = None
+            gage["category"] = classify_flow(current_flow, median_for_date(rows, self.replay_date))
+            self._render_map()
 
     def _render_gages(self) -> None:
         self.gage_list.delete(0, tk.END)
@@ -196,7 +240,10 @@ class BearRiverApp(tk.Tk):
                 continue
             color = self._flow_category_color(gage)
             shape = "circle" if is_recent(gage.get("age_days")) else "diamond"
-            marker = self.map_area.set_marker(gage["latitude"], gage["longitude"], text=None, icon=self._marker_icon(shape, color), command=self._map_marker_selected, data=gage)
+            outline = "#000000" if gage.get("site_no") in self.upstream_site_ids or gage is self.selected else None
+            if self.comparison_site and gage.get("site_no") == self.comparison_site.get("site_no"):
+                outline = "#8B5A2B"
+            marker = self.map_area.set_marker(gage["latitude"], gage["longitude"], text=None, icon=self._marker_icon(shape, color, outline), command=self._map_marker_selected, data=gage)
             self.map_markers.append(marker)
 
     def _map_marker_selected(self, marker: object) -> None:
@@ -220,6 +267,11 @@ class BearRiverApp(tk.Tk):
         east = max(point[1] for point in positions)
         self.map_area.fit_bounding_box((north, west), (south, east))
 
+    def _change_zoom(self, amount: int) -> None:
+        if TkinterMapView is None:
+            return
+        self.map_area.set_zoom(max(0, min(18, self.map_area.get_zoom() + amount)))
+
     def _select_gage(self, _event: object) -> None:
         selection = self.gage_list.curselection()
         if not selection:
@@ -227,6 +279,7 @@ class BearRiverApp(tk.Tk):
         visible = [g for g in self.gages if self.historical.get() or is_recent(g.get("age_days"))]
         self.selected = visible[selection[0]]
         gage = self.selected
+        self.upstream_site_ids = set()
         self.comparison_site = None
         self.comparison_rows = []
         self.relationship_label.configure(text="Comparison: off")
@@ -236,7 +289,7 @@ class BearRiverApp(tk.Tk):
         area_text = f"{float(area):.1f} mi²" if area is not None else "unavailable"
         flow = gage.get("flow")
         flow_text = f"{float(flow):.1f} cfs" if flow is not None else "Unavailable"
-        reading_text = format_local_time(reading_time) if reading_time else "Unavailable"
+        reading_text = format_local_time(reading_time, gage.get("timezone")) if reading_time else "Unavailable"
         self.details.set(f"{gage['name']}\nUSGS {gage['site_no']}\nDrainage area: {area_text}\nLatest flow: {flow_text}\nReading: {reading_text}\nApproval: {gage.get('approval') or 'Unavailable'}")
         threading.Thread(target=self._fetch_site_data, args=(gage["site_no"],), daemon=True).start()
         threading.Thread(target=self._fetch_relations, args=(gage["site_no"],), daemon=True).start()
@@ -255,49 +308,106 @@ class BearRiverApp(tk.Tk):
             record_rows = rows
         try:
             continuous = self.client.continuous(site_no, start, end)
-            self.api_mean_flow, self.api_valid_count = range_mean(row.get("flow") for row in continuous)
         except Exception:
-            self.api_mean_flow = None
-        self.after(0, lambda: self._set_site_data(rows, record_rows))
+            continuous = []
+        self.after(0, lambda: self._set_site_data(site_no, rows, record_rows, continuous))
 
-    def _set_site_data(self, rows: list[dict], record_rows: list[dict] | None = None) -> None:
+    def _set_site_data(self, site_no: str, rows: list[dict], record_rows: list[dict] | None = None, continuous_rows: list[dict] | None = None) -> None:
+        if not self.selected or self.selected.get("site_no") != site_no:
+            return
+        self.continuous_rows = continuous_rows or []
+        self.api_mean_flow, self.api_valid_count = range_mean(row.get("flow") for row in self.continuous_rows)
         self.daily_rows = rows
         self.record_rows = record_rows or rows
         self.file_menu.entryconfigure("Export results…", state="normal")
-        self.replay_slider.configure(to=max(1, len(rows) - 1))
-        self._set_replay_to_latest(rows)
+        available_years = [str(row.get("date", ""))[:4] for row in self.record_rows if str(row.get("date", ""))[:4].isdigit()]
+        self.displayed_year = max((int(year) for year in available_years), default=date.today().year)
+        self.year_var.set(str(self.displayed_year))
+        self._set_year_rows(reset_replay=True)
         if self.selected:
             replay_flow = self.replay_result.get("flow")
             self.selected["category"] = classify_flow(replay_flow if isinstance(replay_flow, (int, float)) else None, median_for_date(self.record_rows, self.replay_date))
             self._render_map()
         self._plot_hydrograph()
-        mean, count = range_mean(row.get("flow") for row in rows)
-        high, high_date = extrema(rows, True)
-        low, low_date = extrema(rows, False)
+        high, high_date = extrema(self.daily_rows, True)
+        low, low_date = extrema(self.daily_rows, False)
         record_high, record_high_date = extrema(self.record_rows, True)
         record_low, record_low_date = extrema(self.record_rows, False)
-        self.status.set(f"Daily data loaded: {len(rows)} days; mean {mean:.4f} cfs from {count} valid readings" if mean is not None else "No daily flow data available")
+        self._update_range_mean_label()
+        self.status.set(f"Daily data loaded: {len(self.daily_rows)} days; {self.api_valid_count} valid 15-minute readings" if self.daily_rows else "No daily flow data available")
         if self.selected:
             self.details.set(self.details.get() + f"\nAnnual high: {high:.1f} cfs ({high_date})" if high is not None else "")
             self.details.set(self.details.get() + f"\nAnnual low: {low:.1f} cfs ({low_date})" if low is not None else "")
             self.details.set(self.details.get() + f"\nRecord high: {record_high:.1f} cfs ({record_high_date})" if record_high is not None else "")
             self.details.set(self.details.get() + f"\nRecord low: {record_low:.1f} cfs ({record_low_date})" if record_low is not None else "")
 
+    def _set_year_rows(self, *, reset_replay: bool) -> None:
+        if self.displayed_year is None:
+            return
+        selected_rows = [row for row in self.record_rows if str(row.get("date", ""))[:4] == str(self.displayed_year)]
+        if selected_rows:
+            self.daily_rows = selected_rows
+        if reset_replay:
+            self.replay_slider.configure(to=max(1, len(self.daily_rows) - 1))
+            self._set_replay_to_latest(self.daily_rows)
+
+    def _update_year(self) -> None:
+        try:
+            year = int(self.year_var.get())
+        except ValueError:
+            messagebox.showerror("Replay year", "Enter a four-digit year.")
+            return
+        if not any(str(row.get("date", ""))[:4] == str(year) for row in self.record_rows):
+            messagebox.showerror("Replay year", "No daily data is available for that year.")
+            return
+        self.displayed_year = year
+        self._set_year_rows(reset_replay=True)
+        self._plot_hydrograph()
+        self._update_replay()
+        if self.selected:
+            threading.Thread(target=self._fetch_year_continuous, args=(self.selected["site_no"], year), daemon=True).start()
+
+    def _fetch_year_continuous(self, site_no: str, year: int) -> None:
+        start = date(year, 1, 1)
+        end = min(date(year, 12, 31), date.today())
+        try:
+            rows = self.client.continuous(site_no, start, end)
+        except Exception:
+            rows = []
+        self.after(0, lambda: self._set_year_continuous(site_no, rows))
+
+    def _set_year_continuous(self, site_no: str, rows: list[dict]) -> None:
+        if not self.selected or self.selected.get("site_no") != site_no:
+            return
+        self.continuous_rows = rows
+        self.api_mean_flow, self.api_valid_count = range_mean(row.get("flow") for row in rows)
+        self._update_range_mean_label()
+
+    def _update_range_mean_label(self) -> None:
+        if self.api_mean_flow is None or not self.continuous_rows:
+            self.range_mean_details.set("Mean of 15-minute readings: No data available")
+            return
+        times = pd.to_datetime(pd.Series([row.get("time") for row in self.continuous_rows]), errors="coerce", utc=True).dropna()
+        date_range = f"{times.min().date()} through {times.max().date()}" if not times.empty else "date range unavailable"
+        self.range_mean_details.set(f"Mean of 15-minute readings: {self.api_mean_flow:.4f} cfs ({date_range}; {self.api_valid_count} valid readings)")
+
     def _fetch_relations(self, site_no: str) -> None:
         try:
             upstream_ids = self.client.upstream(site_no)
         except Exception:
             upstream_ids = []
-        self.after(0, lambda: self._set_upstream(upstream_ids))
+        self.after(0, lambda: self._set_upstream(site_no, upstream_ids))
 
-    def _set_upstream(self, site_ids: list[str]) -> None:
+    def _set_upstream(self, site_no: str, site_ids: list[str]) -> None:
         self.upstream_table.delete(*self.upstream_table.get_children())
-        if not self.selected:
+        if not self.selected or self.selected.get("site_no") != site_no:
             return
         selected_area = float(self.selected.get("drainage_area") or 0)
         loaded = {gage.get("site_no"): gage for gage in self.gages}
+        self.upstream_site_ids = set(site_ids)
         previous_area = 0.0
-        for site_no in site_ids:
+        unique_ids = sorted(set(site_ids), key=lambda site_id: float(loaded.get(site_id, {}).get("drainage_area") or 0))
+        for site_no in unique_ids:
             gage = loaded.get(site_no)
             if not gage:
                 continue
@@ -306,6 +416,7 @@ class BearRiverApp(tk.Tk):
             incremental = max(0.0, area - previous_area) if previous_area else None
             self.upstream_table.insert("", "end", values=(site_no, gage.get("name", ""), f"{area:.1f}", f"{share:.1f}" if share is not None else "", f"{incremental:.1f}" if incremental is not None else ""))
             previous_area = area
+        self._render_map()
 
     def _compare_gage(self) -> None:
         if not self.selected:
@@ -318,27 +429,37 @@ class BearRiverApp(tk.Tk):
             messagebox.showerror("Compare gage", "That site is not in the loaded Bear River gage list.")
             return
         self.comparison_site = comparison
-        threading.Thread(target=self._fetch_comparison, args=(site_no.strip(),), daemon=True).start()
+        threading.Thread(target=self._fetch_comparison, args=(self.selected["site_no"], site_no.strip()), daemon=True).start()
 
-    def _fetch_comparison(self, site_no: str) -> None:
+    def _fetch_comparison(self, primary_site_no: str, site_no: str) -> None:
         try:
             rows = self.client.daily(site_no, date.today() - timedelta(days=365), date.today())
-            relationship = self.client.relationship(self.selected["site_no"], site_no) if self.selected else "unavailable"
+            relationship = self.client.relationship(primary_site_no, site_no)
         except Exception as exc:
             self.after(0, lambda error=exc: messagebox.showerror("Compare gage", str(error)))
             return
-        self.after(0, lambda: self._set_comparison(rows, relationship))
+        self.after(0, lambda: self._set_comparison(primary_site_no, site_no, rows, relationship))
 
-    def _set_comparison(self, rows: list[dict], relationship: str) -> None:
+    def _set_comparison(self, primary_site_no: str, site_no: str, rows: list[dict], relationship: str) -> None:
+        if not self.selected or self.selected.get("site_no") != primary_site_no:
+            return
+        if not self.comparison_site or self.comparison_site.get("site_no") != site_no:
+            return
         self.comparison_rows = rows
         self.comparison_relationship = relationship
-        self.relationship_label.configure(text=f"Comparison: {relationship}")
+        peak, peak_date = extrema(rows, True)
+        primary_peak, primary_peak_date = extrema(self.daily_rows, True)
+        peak_text = f"; comparison peak {peak:.1f} cfs on {peak_date}" if peak is not None else "; comparison peak unavailable"
+        primary_text = f"; primary peak {primary_peak:.1f} cfs on {primary_peak_date}" if primary_peak is not None else "; primary peak unavailable"
+        self.relationship_label.configure(text=f"Comparison: {relationship}{primary_text}{peak_text}")
+        self._render_map()
         self._plot_hydrograph()
 
     def _clear_comparison(self) -> None:
         self.comparison_site = None
         self.comparison_rows = []
         self.relationship_label.configure(text="Comparison: off")
+        self._render_map()
         self._plot_hydrograph()
 
     def _plot_hydrograph(self) -> None:
@@ -372,16 +493,17 @@ class BearRiverApp(tk.Tk):
         self.replay_slider.set(latest_index)
         self.replay_result = {"date": self.replay_date, "flow": float(flows.iloc[latest_index])}
 
-    def _marker_icon(self, shape: str, color: str) -> tk.PhotoImage:
-        key = (shape, color)
+    def _marker_icon(self, shape: str, color: str, outline: str | None = None) -> tk.PhotoImage:
+        key = (shape, color, outline or "")
         if key in self.marker_icons:
             return self.marker_icons[key]
         icon = tk.PhotoImage(width=15, height=15)
         for y in range(15):
             for x in range(15):
                 distance = abs(x - 7) + abs(y - 7) if shape == "diamond" else ((x - 7) ** 2 + (y - 7) ** 2) ** 0.5
-                if distance <= (7 if shape == "diamond" else 6):
-                    icon.put(color, (x, y))
+                radius = 7 if shape == "diamond" else 6
+                if distance <= radius:
+                    icon.put(outline if outline and distance >= radius - 1 else color, (x, y))
         self.marker_icons[key] = icon
         return icon
 
@@ -397,9 +519,21 @@ class BearRiverApp(tk.Tk):
             messagebox.showerror("Replay date", "Enter a date as YYYY-MM-DD.")
             return
         flow = next((float(row["flow"]) for row in self.daily_rows if str(row.get("date"))[:10] == target.isoformat()), None)
-        median_flow = median_for_date(self.daily_rows, target)
+        median_flow = median_for_date(self.record_rows, target)
         category = classify_flow(flow, median_flow)
         self.replay_result = {"date": target, "flow": flow, "median": median_flow, "category": category}
+        if self.selected:
+            self.selected["category"] = category
+        for gage in self.gages:
+            history = self.gage_histories.get(gage.get("site_no", ""))
+            if history:
+                try:
+                    target_flow = next((row.get("flow") for row in history if str(row.get("date", ""))[:10] == target.isoformat()), None)
+                    current_flow = float(target_flow) if target_flow is not None else None
+                except (TypeError, ValueError):
+                    current_flow = None
+                gage["category"] = classify_flow(current_flow, median_for_date(history, target))
+        self._render_map()
         self._mark_replay_date(target)
         self.status.set(f"Replay {target}: {flow if flow is not None else 'no data'} cfs; median {median_flow if median_flow is not None else 'no data'}; {category}")
 
@@ -469,7 +603,7 @@ class BearRiverApp(tk.Tk):
         if not path:
             return
         try:
-            export_results(path, site=self.selected, daily_rows=self.daily_rows, continuous_mean=self.api_mean_flow, continuous_count=self.api_valid_count, replay_date=self.replay_result.get("date"), replay_flow=self.replay_result.get("flow"), replay_median=self.replay_result.get("median"), replay_category=self.replay_result.get("category"))
+            export_results(path, site=self.selected, daily_rows=self.daily_rows, record_rows=self.record_rows, continuous_mean=self.api_mean_flow, continuous_count=self.api_valid_count, replay_date=self.replay_result.get("date"), replay_flow=self.replay_result.get("flow"), replay_median=self.replay_result.get("median"), replay_category=self.replay_result.get("category"))
         except (ExportError, OSError, ValueError) as exc:
             messagebox.showerror("Export results", str(exc))
             return
@@ -483,9 +617,13 @@ def prepare_plot_data(rows: list[dict]) -> tuple[list[pd.Timestamp], list[float]
     return dates[valid].tolist(), flows[valid].astype(float).tolist()
 
 
-def format_local_time(value: datetime) -> str:
+def format_local_time(value: datetime, timezone_name: str | None = None) -> str:
     aware = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
-    return aware.astimezone(ZoneInfo("America/Denver")).strftime("%Y-%m-%d %H:%M %Z")
+    try:
+        zone = ZoneInfo(timezone_name or "America/Denver")
+    except (KeyError, ValueError):
+        zone = ZoneInfo("America/Denver")
+    return aware.astimezone(zone).strftime("%Y-%m-%d %H:%M %Z")
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ def export_results(
     *,
     site: Mapping[str, Any],
     daily_rows: Iterable[Mapping[str, Any]],
+    record_rows: Iterable[Mapping[str, Any]] | None = None,
     continuous_mean: float | None = None,
     continuous_count: int = 0,
     replay_date: date | None = None,
@@ -29,15 +30,16 @@ def export_results(
 ) -> None:
     destination = Path(path)
     rows = list(daily_rows)
+    all_rows = list(record_rows) if record_rows is not None else rows
     daily = pd.DataFrame(rows)
     if daily.empty:
         daily = pd.DataFrame(columns=["date", "flow"])
     daily = daily.rename(columns={"date": "Date (local)", "flow": "Daily flow (cfs)"})
     daily = daily[[column for column in ("Date (local)", "Daily flow (cfs)") if column in daily.columns]]
-    if continuous_mean is None:
-        continuous_mean, continuous_count = range_mean(daily.get("Daily flow (cfs)", []).tolist())
     annual_high, annual_high_date = extrema(rows, True)
     annual_low, annual_low_date = extrema(rows, False)
+    record_high, record_high_date = extrema(all_rows, True)
+    record_low, record_low_date = extrema(all_rows, False)
     summary = pd.DataFrame(
         [
             ("Site number", site.get("site_no")),
@@ -50,12 +52,12 @@ def export_results(
             ("Daily date range", _date_range(daily)),
             ("Annual high (cfs)", annual_high),
             ("Annual high date", annual_high_date),
-            ("Record high (cfs)", annual_high),
-            ("Record high date", annual_high_date),
+            ("Record high (cfs)", record_high),
+            ("Record high date", record_high_date),
             ("Annual low (cfs)", annual_low),
             ("Annual low date", annual_low_date),
-            ("Record low (cfs)", annual_low),
-            ("Record low date", annual_low_date),
+            ("Record low (cfs)", record_low),
+            ("Record low date", record_low_date),
             ("Replay date", replay_date),
             ("Replay flow (cfs)", replay_flow),
             ("Replay median (cfs)", replay_median),
