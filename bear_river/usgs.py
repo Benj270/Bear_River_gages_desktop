@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
+import math
 from typing import Any, Iterator
 
 import requests
@@ -66,10 +67,12 @@ class UsgsClient:
         grouped: dict[str, list[float]] = defaultdict(list)
         for row in continuous:
             try:
-                grouped[str(row["time"])[:10]].append(float(row["flow"]))
+                value = float(row["flow"])
+                if math.isfinite(value):
+                    grouped[str(row["time"])[:10]].append(value)
             except (KeyError, TypeError, ValueError):
                 continue
-        return [{"date": day, "flow": sum(values) / len(values)} for day, values in sorted(grouped.items())]
+        return [{"date": day, "flow": sum(values) / len(values)} for day, values in sorted(grouped.items()) if values]
 
     def continuous(self, site_no: str, start: date, end: date) -> list[dict[str, Any]]:
         params = {"monitoring_location_id": f"USGS-{site_no}", "parameter_code": "00060", "statistic_id": "00011", "datetime": f"{start.isoformat()}T00:00:00Z/{end.isoformat()}T23:59:59Z", "limit": 1000}
@@ -91,10 +94,14 @@ class UsgsClient:
         return list(dict.fromkeys(sites))
 
     def relationship(self, primary_site: str, comparison_site: str) -> str:
-        if comparison_site in self.upstream(primary_site):
+        primary_upstream = set(self.upstream(primary_site))
+        comparison_upstream = set(self.upstream(comparison_site))
+        if comparison_site in primary_upstream:
             return "primary is downstream of comparison"
-        if primary_site in self.upstream(comparison_site):
+        if primary_site in comparison_upstream:
             return "primary is upstream of comparison"
+        if primary_upstream & comparison_upstream:
+            return "connected but unordered"
         return "connected relationship unavailable"
 
     @staticmethod
@@ -104,6 +111,8 @@ class UsgsClient:
         coordinates = geometry.get("coordinates", [None, None])
         site = str(props.get("monitoring_location_number", props.get("monitoring_location_id", props.get("site_no", item.get("id", ""))))).replace("USGS-", "")
         timezone_name = props.get("time_zone") or props.get("timezone") or props.get("time_zone_name")
+        if timezone_name is None:
+            timezone_name = {"MST": "America/Denver", "MDT": "America/Denver", "PST": "America/Los_Angeles", "PDT": "America/Los_Angeles", "CST": "America/Chicago", "CDT": "America/Chicago", "EST": "America/New_York", "EDT": "America/New_York"}.get(props.get("time_zone_abbreviation"))
         return {"site_no": site, "name": props.get("monitoring_location_name", props.get("name", site)), "drainage_area": props.get("drainage_area"), "latitude": coordinates[1], "longitude": coordinates[0], "timezone": timezone_name}
 
 

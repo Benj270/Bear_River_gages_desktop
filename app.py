@@ -50,6 +50,7 @@ class BearRiverApp(tk.Tk):
         self.map_boundary: list[list[tuple[float, float]]] = []
         self.upstream_site_ids: set[str] = set()
         self.gage_histories: dict[str, list[dict]] = {}
+        self.marker_histories_requested = False
         self.marker_icons: dict[tuple[str, str, str], tk.PhotoImage] = {}
         self._build_ui()
         self._load_gages()
@@ -103,7 +104,7 @@ class BearRiverApp(tk.Tk):
             self.map_area.create_text(20, 20, anchor="nw", text="USGS Topo map unavailable: install tkintermapview", fill="#224b5f", font=("Segoe UI", 12))
         controls = ttk.Frame(left)
         controls.pack(fill="x", pady=(8, 0))
-        ttk.Checkbutton(controls, text="Include historical gages", variable=self.historical, command=self._render_gages).pack(side="left")
+        ttk.Checkbutton(controls, text="Include historical gages", variable=self.historical, command=self._toggle_historical).pack(side="left")
         ttk.Button(controls, text="−", width=3, command=lambda: self._change_zoom(-1)).pack(side="right")
         ttk.Button(controls, text="+", width=3, command=lambda: self._change_zoom(1)).pack(side="right", padx=(2, 0))
         ttk.Label(controls, text="Zoom").pack(side="right", padx=(8, 2))
@@ -127,7 +128,8 @@ class BearRiverApp(tk.Tk):
         self.gage_list.pack(fill="x", pady=4)
         self.gage_list.bind("<<ListboxSelect>>", self._select_gage)
         ttk.Label(right, textvariable=self.details, justify="left", wraplength=360).pack(anchor="w", pady=10)
-        ttk.Button(right, text="Open USGS page", command=self._open_usgs).pack(anchor="w")
+        self.open_usgs_button = ttk.Button(right, text="Open USGS page", command=self._open_usgs, state="disabled")
+        self.open_usgs_button.pack(anchor="w")
         compare_controls = ttk.Frame(right)
         compare_controls.pack(fill="x", pady=(4, 0))
         ttk.Button(compare_controls, text="Compare gage", command=self._compare_gage).pack(side="left")
@@ -139,7 +141,8 @@ class BearRiverApp(tk.Tk):
         replay = ttk.Frame(right)
         replay.pack(fill="x")
         ttk.Button(replay, text="<", command=lambda: self._step_replay(-1)).pack(side="left")
-        ttk.Button(replay, text="Play", command=self._toggle_play).pack(side="left", padx=4)
+        self.play_button = ttk.Button(replay, text="Play", command=self._toggle_play)
+        self.play_button.pack(side="left", padx=4)
         ttk.Button(replay, text=">", command=lambda: self._step_replay(1)).pack(side="left")
         ttk.Button(replay, text="7d", command=lambda: self._step_replay(7)).pack(side="left", padx=(4, 0))
         ttk.Button(replay, text="30d", command=lambda: self._step_replay(30)).pack(side="left", padx=(2, 0))
@@ -186,7 +189,10 @@ class BearRiverApp(tk.Tk):
         self._render_gages()
         self._render_map()
         self.status.set(f"{sum(is_recent(g.get('age_days')) for g in gages)} recent gages found")
-        threading.Thread(target=self._load_marker_histories, args=(gages,), daemon=True).start()
+
+    def _toggle_historical(self) -> None:
+        self._render_gages()
+        self._render_map()
 
     def _load_marker_histories(self, gages: list[dict]) -> None:
         def load(gage: dict) -> tuple[str, list[dict]]:
@@ -270,7 +276,9 @@ class BearRiverApp(tk.Tk):
     def _change_zoom(self, amount: int) -> None:
         if TkinterMapView is None:
             return
-        self.map_area.set_zoom(max(0, min(18, self.map_area.get_zoom() + amount)))
+        current_zoom = getattr(self, "map_zoom", 8)
+        self.map_zoom = max(0, min(18, current_zoom + amount))
+        self.map_area.set_zoom(self.map_zoom)
 
     def _select_gage(self, _event: object) -> None:
         selection = self.gage_list.curselection()
@@ -279,6 +287,7 @@ class BearRiverApp(tk.Tk):
         visible = [g for g in self.gages if self.historical.get() or is_recent(g.get("age_days"))]
         self.selected = visible[selection[0]]
         gage = self.selected
+        self.open_usgs_button.configure(state="normal")
         self.upstream_site_ids = set()
         self.comparison_site = None
         self.comparison_rows = []
@@ -522,6 +531,9 @@ class BearRiverApp(tk.Tk):
         median_flow = median_for_date(self.record_rows, target)
         category = classify_flow(flow, median_flow)
         self.replay_result = {"date": target, "flow": flow, "median": median_flow, "category": category}
+        if not self.marker_histories_requested:
+            self.marker_histories_requested = True
+            threading.Thread(target=self._load_marker_histories, args=(self.gages,), daemon=True).start()
         if self.selected:
             self.selected["category"] = category
         for gage in self.gages:
@@ -558,6 +570,7 @@ class BearRiverApp(tk.Tk):
 
     def _toggle_play(self) -> None:
         self.playing = not self.playing
+        self.play_button.configure(text="Pause" if self.playing else "Play")
         if self.playing:
             self._play_step()
 
@@ -567,8 +580,9 @@ class BearRiverApp(tk.Tk):
         current = int(float(self.replay_slider.get()))
         if current >= len(self.daily_rows) - 1:
             self.playing = False
+            self.play_button.configure(text="Play")
             return
-        self._step_replay(1)
+        self._step_replay(7)
         self.after(500, self._play_step)
 
     def _open_usgs(self) -> None:

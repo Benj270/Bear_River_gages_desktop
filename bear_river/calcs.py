@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+import math
 from statistics import median
 from typing import Iterable, Mapping, Optional
 
@@ -26,7 +27,7 @@ def range_mean(values: Iterable[object]) -> tuple[Optional[float], int]:
             number = float(value)
         except (TypeError, ValueError):
             continue
-        if number == number:
+        if math.isfinite(number):
             valid.append(number)
     return (sum(valid) / len(valid), len(valid)) if valid else (None, 0)
 

@@ -23,6 +23,12 @@ def test_range_mean_scales_linearly():
     assert count == 3
 
 
+def test_range_mean_ignores_non_finite_values():
+    mean, count = range_mean([1, float("nan"), float("inf"), 3])
+    assert mean == 2
+    assert count == 2
+
+
 def test_category_boundaries():
     assert classify_flow(75, 100) == "normal"
     assert classify_flow(125, 100) == "normal"

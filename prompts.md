@@ -88,3 +88,8 @@
 - **Asked:** Check the desktop app for bugs against `spec.md`, then fix all identified issues.
 - **Changed:** Corrected record-extrema exports, continuous-reading range-mean handling, full-record replay medians, year selection, replay step controls, marker category loading with a two-worker limit, marker outlines/legend/zoom controls, comparison peak reporting, upstream ordering/deduplication, timezone fallback handling, pagination, and stale background-result protection. Added regression coverage for record extrema.
 - **Worked:** Yes. `python -m pytest 02_validation` passes all 10 tests; `compileall` and workspace diagnostics are clean.
+## 2026-11-30
+
+- **Asked:** Fix the remaining verified issues found during the second specification audit.
+- **Changed:** Fixed the TkinterMapView zoom API mismatch, refreshed the map when historical gages are toggled, made replay play in seven-day steps with a Pause label, disabled the USGS-page button until selection, mapped USGS timezone abbreviations, ignored non-finite flow values, added connected-but-unordered NLDI classification, and deferred marker-history loading until replay is used.
+- **Worked:** Yes. `python -m pytest 02_validation` passes all 11 tests; compilation and workspace diagnostics are clean.

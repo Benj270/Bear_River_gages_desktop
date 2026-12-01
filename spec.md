@@ -182,7 +182,7 @@ File > Export results… saves the selected gage's daily series and a summary (s
 
 ## 10. Validation results
 
-- **Offline validation, 2026-11-30:** `python -m pytest 02_validation` — 10 passed. Cases 1, 2, 3, 5, and 6 are covered by automated tests; feature 2 CSV/Excel output and full-record export extrema are also covered.
+- **Offline validation, 2026-11-30:** `python -m pytest 02_validation` — 11 passed. Cases 1, 2, 3, 5, and 6 are covered by automated tests; feature 2 CSV/Excel output, full-record export extrema, and non-finite-value handling are also covered.
 - **Case 3, 2026-11-29:** The supplied CSV contains 34,792 valid readings with mean 30.4319691308 cfs, 34,792 provisional readings, and 22 estimated readings. This replaces the older 34,784 / 29.7189 expectation.
 - **Case 4, 2026-11-29:** Live USGS OGC API metadata returned drainage areas of 214.0 mi² for 10109000, 172.0 mi² for 10011500, and 709.0 mi² for 10125900.
 - **Live smoke checks, 2026-11-29:** USGS API reachable; 313 HUC 1601 gages loaded; site 10125900 resolved with coordinates; continuous data produced daily fallback rows; NLDI returned 85 upstream site IDs. The GUI should still be launched locally with `python app.py` for a window/display check.
